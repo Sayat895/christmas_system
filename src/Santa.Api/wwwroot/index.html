@@ -15,6 +15,7 @@
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="Тайный Санта, главная"><span class="brand-mark">✳</span><span>Тайный<span class="brand-light"> Санта</span></span></a>
+      <button class="button button-quiet button-small" id="logout" type="button" hidden>Выйти</button>
       <button class="button button-quiet button-small" id="settings-open" type="button" aria-label="Настройки API">Настройки</button>
     </header>
     <div class="garland" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
@@ -29,7 +30,7 @@
       <div class="dialog-heading"><div><p class="eyebrow">Подключение</p><h2>Настройки API</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
       <label>Адрес API<input name="baseUrl" type="url" placeholder="Оставьте пустым для текущего сайта"></label>
       <label>Токен доступа<input name="token" type="password" autocomplete="off" placeholder="Если ваш сервер использует JWT"></label>
-      <p class="muted small-copy">В репозитории пока нет готовой авторизации. Для запросов нужен подключённый JWT сервис и MySQL.</p>
+      <p class="muted small-copy">Обычно токен сохраняется автоматически после входа. Здесь можно указать адрес другого API или вручную заменить токен.</p>
       <div class="button-row"><button type="button" class="button button-quiet" data-close>Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div>
     </form>
   </dialog>

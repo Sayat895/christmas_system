@@ -54,3 +54,12 @@ public sealed class DrawAssignment
     public Guid GiverId { get; set; }
     public Guid RecipientId { get; set; }
 }
+
+public sealed class UserAccount
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Email { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}

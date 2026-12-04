@@ -1,0 +1,41 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: santa-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: santa-local-pass
+      MYSQL_DATABASE: secret_santa
+    ports:
+      - "3306:3306"
+    volumes:
+      - santa-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-psanta-local-pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: santa-api
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Santa: Server=mysql;Port=3306;Database=secret_santa;User=root;Password=santa-local-pass
+      Jwt__Issuer: Santa.Api
+      Jwt__Audience: Santa.Web
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-local-development-only-key-change-before-deploy-2026}
+      Notifications__Url: ${NOTIFICATIONS_URL:-}
+      Notifications__Secret: ${NOTIFICATIONS_SECRET:-}
+    ports:
+      - "5019:8080"
+
+volumes:
+  santa-mysql-data:

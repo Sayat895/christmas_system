@@ -1,0 +1,106 @@
+using Microsoft.AspNetCore.Identity;
+using Santa.Api.Contracts;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Santa.Api.Services;
+
+public sealed class AuthService(
+    SantaDbContext dbContext,
+    IPasswordHasher<UserAccount> passwordHasher,
+    JwtTokenService tokenService)
+{
+    public async Task<AuthResponse> Register(RegisterRequest request, CancellationToken cancellationToken)
+    {
+        var email = NormalizeEmail(request.Email);
+        var displayName = request.DisplayName.Trim();
+        if (displayName.Length < 2)
+        {
+            throw new ArgumentException("Укажите имя длиной от 2 до 80 символов.");
+        }
+
+        if (await dbContext.UserAccounts.AnyAsync(user => user.Email == email, cancellationToken))
+        {
+            throw new InvalidOperationException("Аккаунт с таким email уже существует.");
+        }
+
+        var user = new UserAccount
+        {
+            Email = email,
+            DisplayName = displayName
+        };
+        user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
+        dbContext.UserAccounts.Add(user);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return tokenService.CreateResponse(user);
+    }
+
+    public async Task<AuthResponse> Login(LoginRequest request, CancellationToken cancellationToken)
+    {
+        var email = NormalizeEmail(request.Email);
+        var user = await dbContext.UserAccounts.SingleOrDefaultAsync(
+            account => account.Email == email,
+            cancellationToken);
+
+        if (user is null)
+        {
+            throw new UnauthorizedAccessException("Неверный email или пароль.");
+        }
+
+        var verificationResult = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+        if (verificationResult == PasswordVerificationResult.Failed)
+        {
+            throw new UnauthorizedAccessException("Неверный email или пароль.");
+        }
+
+        if (verificationResult == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+
+        return tokenService.CreateResponse(user);
+    }
+
+    public async Task<UserProfileResponse> GetProfile(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await dbContext.UserAccounts
+            .Where(account => account.Id == userId)
+            .Select(account => new UserProfileResponse(account.Id, account.Email, account.DisplayName))
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return user ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
+    }
+
+    private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+}
+
+public sealed class JwtTokenService(
+    SymmetricSecurityKey signingKey,
+    string issuer,
+    string audience)
+{
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(12);
+
+    public AuthResponse CreateResponse(UserAccount user)
+    {
+        var expiresAtUtc = DateTime.UtcNow.Add(TokenLifetime);
+        var token = new JwtSecurityToken(
+            issuer,
+            audience,
+            [
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(ClaimTypes.Email, user.Email),
+                new Claim(ClaimTypes.Name, user.DisplayName)
+            ],
+            expires: expiresAtUtc,
+            signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256));
+
+        return new AuthResponse(
+            new JwtSecurityTokenHandler().WriteToken(token),
+            expiresAtUtc,
+            new UserProfileResponse(user.Id, user.Email, user.DisplayName));
+    }
+}

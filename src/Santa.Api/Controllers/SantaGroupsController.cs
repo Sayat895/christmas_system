@@ -1,10 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Santa.Api.Contracts;
 using Santa.Api.Services;
+using QRCoder;
 
 namespace Santa.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/groups")]
 public sealed class SantaGroupsController(SantaGroupService santaGroupService) : ControllerBase
 {
@@ -47,6 +50,27 @@ public sealed class SantaGroupsController(SantaGroupService santaGroupService) :
     [HttpGet("{groupId:guid}")]
     public Task<GroupDetailsResponse> Details(Guid groupId, CancellationToken cancellationToken) =>
         santaGroupService.Details(groupId, cancellationToken);
+
+    [HttpGet("{groupId:guid}/invite-qr")]
+    public async Task<IActionResult> InviteQr(
+        Guid groupId,
+        [FromQuery] string? url,
+        CancellationToken cancellationToken)
+    {
+        await santaGroupService.Details(groupId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(url)
+            || url.Length > 2048
+            || !Uri.TryCreate(url, UriKind.Absolute, out var inviteUri)
+            || inviteUri.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("Укажите корректную ссылку-приглашение.");
+        }
+
+        using var qrGenerator = new QRCodeGenerator();
+        using var qrCodeData = qrGenerator.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+        var svg = new SvgQRCode(qrCodeData).GetGraphic(8);
+        return Content(svg, "image/svg+xml");
+    }
 
     [HttpPost("{groupId:guid}/draw")]
     public async Task<IActionResult> Draw(Guid groupId, CancellationToken cancellationToken)

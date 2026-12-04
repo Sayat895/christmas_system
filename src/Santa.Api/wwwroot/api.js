@@ -6,15 +6,16 @@ function resolveApiBaseUrl() {
 }
 
 export async function request(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  headers.set('Accept', 'application/json');
-  if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+  const { accept, responseType, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+  headers.set('Accept', accept || 'application/json');
+  if (fetchOptions.body !== undefined) headers.set('Content-Type', 'application/json');
   const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
 
   let response;
   try {
-    response = await fetch(`${resolveApiBaseUrl()}${path}`, { ...options, headers });
+    response = await fetch(`${resolveApiBaseUrl()}${path}`, { ...fetchOptions, headers });
   } catch {
     throw new Error('Не удалось связаться с сервером. Проверьте адрес API и подключение к сети.');
   }
@@ -22,7 +23,14 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     let problem;
     try { problem = await response.json(); } catch { /* Ответ может быть без тела. */ }
-    if (response.status === 401) throw new Error('Вход не подтверждён (401). Проверьте токен доступа или подключите модуль авторизации.');
+    const validationMessage = problem?.errors
+      ? Object.values(problem.errors).flat()[0]
+      : null;
+    if (response.status === 401) {
+      const error = new Error(problem?.detail || 'Сессия истекла. Войдите снова.');
+      error.status = response.status;
+      throw error;
+    }
     if (response.status === 403) throw new Error(problem?.detail || 'У вас нет доступа к этому действию.');
     if (response.status === 404) {
       const requestMethod = options.method || 'GET';
@@ -30,14 +38,28 @@ export async function request(path, options = {}) {
       throw new Error(`${errorMessage} Запрос: ${requestMethod} ${path}.`);
     }
 
-    throw new Error(problem?.detail || problem?.title || `Ошибка сервера (${response.status}).`);
+    throw new Error(problem?.detail || validationMessage || problem?.title || `Ошибка сервера (${response.status}).`);
   }
   if (response.status === 204) return null;
+  if (responseType === 'blob') return response.blob();
   return response.json();
 }
 
 export const api = {
+  register: registerRequest => request('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(registerRequest)
+  }),
+  login: loginRequest => request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(loginRequest)
+  }),
+  me: () => request('/api/auth/me'),
   groups: () => request('/api/groups'),
+  inviteQr: (groupId, url) => request(
+    `/api/groups/${groupId}/invite-qr?url=${encodeURIComponent(url)}`,
+    { accept: 'image/svg+xml', responseType: 'blob' }
+  ),
   createGroup: createGroupRequest => request('/api/groups', {
     method: 'POST',
     body: JSON.stringify(createGroupRequest)

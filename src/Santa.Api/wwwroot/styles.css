@@ -137,6 +137,9 @@ input:focus, textarea:focus, select:focus { border-color: #689277; box-shadow: 0
 .panel .section-subtitle { margin: 0 0 12px; font-size: 13px; }
 .exclusion-form { margin-top: 13px; }
 .invite-code { margin: 8px 0; font-size: 19px; font-weight: 800; letter-spacing: .12em; }
+.invite-qr-wrap { display: grid; justify-items: center; gap: 8px; margin: 16px 0; }
+.invite-qr { display: block; width: min(220px, 100%); height: auto; padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; image-rendering: pixelated; }
+.invite-qr-error { color: #943d3b; }
 .recipient-avatar { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; }
 .progress-label-spaced { margin-top: 15px; }
 @media (max-width: 720px) { .create-hero { margin-top: 19px; } }
@@ -194,3 +197,9 @@ select {
 }
 select option { color: var(--ink); background: var(--paper); }
 select option:checked { color: white; background: var(--pine); }
+.auth-card { width: min(100%, 520px); margin: 30px auto; padding: clamp(24px, 5vw, 42px); }
+.auth-card h1 { margin: 0; color: var(--pine); font-family: "Cormorant Garamond", Georgia, serif; font-size: clamp(36px, 6vw, 48px); }
+.auth-card > p:not(.eyebrow) { margin: -10px 0 4px; }
+.auth-error { min-height: 1.4em; margin: 0; color: #943d3b; font-size: 13px; }
+.auth-switch { align-self: flex-start; padding: 4px 0; color: var(--pine); background: transparent; border: 0; font-weight: 750; text-align: left; }
+[hidden] { display: none !important; }
