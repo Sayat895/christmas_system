@@ -22,7 +22,7 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     let problem;
     try { problem = await response.json(); } catch { /* Ответ может быть без тела. */ }
-    if (response.status === 401) throw new Error('Сервер не принял авторизацию. Проверьте JWT в настройках API.');
+    if (response.status === 401) throw new Error('Сервер вернул 401. В проекте ещё не подключён модуль авторизации, поэтому группы откроются после интеграции JWT.');
     if (response.status === 403) throw new Error(problem?.detail || 'У вас нет доступа к этому действию.');
     throw new Error(problem?.detail || problem?.title || `Ошибка сервера (${response.status}).`);
   }

@@ -48,8 +48,9 @@ async function loadHome() {
     const inviteCode = new URLSearchParams(location.search).get('invite');
     if (inviteCode) openJoin(inviteCode);
   } catch (error) {
-    app.innerHTML = `<section class="empty-state"><div class="empty-icon">✳</div><h3>Не удалось подключиться</h3><p>${escapeHtml(error.message)}</p><button class="button button-primary" id="retry">Попробовать снова</button></section>`;
+    app.innerHTML = `<section class="connection-state"><div class="connection-copy"><p class="eyebrow">Праздник уже близко</p><h1>Готовим подарки,<br>осталась одна настройка.</h1><p>${escapeHtml(error.message)}</p><div class="button-row"><button class="button button-primary" id="settings-from-error">Настройки подключения</button><button class="button button-light" id="retry">Проверить снова</button></div></div><div class="connection-scene" aria-hidden="true"><div class="scene-star">✦</div><div class="scene-tree"><span>●</span><span>●</span><span>●</span></div><div class="scene-gift">🎁</div><div class="scene-snow scene-snow-one">✳</div><div class="scene-snow scene-snow-two">✦</div></div></section>`;
     app.querySelector('#retry').addEventListener('click', loadHome);
+    app.querySelector('#settings-from-error').addEventListener('click', () => document.querySelector('#settings-open').click());
     const inviteCode = new URLSearchParams(location.search).get('invite');
     if (inviteCode) openJoin(inviteCode);
   }
@@ -64,7 +65,7 @@ function renderHome() {
       <div class="card-bottom"><span class="role">${group.isOrganizer ? 'Организатор' : 'Участник'}</span><span class="role">${formatDate(group.giftExchangeDate)}</span></div>
     </button>`;
   }).join('');
-  app.innerHTML = `<section class="hero"><div><p class="eyebrow">Подарки с душой</p><h1>Новый год теплее,<br>когда он общий.</h1><p>Создайте круг Тайного Санты, пригласите близких и доверьте выбор подарка случаю.</p></div>
+  app.innerHTML = `<section class="hero"><div class="hero-copy"><p class="eyebrow">Подарки с душой · зима 2026</p><h1>Новый год теплее,<br>когда он общий.</h1><p>Соберите близких вокруг ёлки, обменяйтесь желаниями и подарите друг другу немного волшебства.</p></div><div class="holiday-scene" aria-hidden="true"><div class="hero-tree"><span class="tree-star">✦</span><i class="tree-bauble bauble-one"></i><i class="tree-bauble bauble-two"></i><i class="tree-bauble bauble-three"></i></div><div class="hero-gift">🎁</div><span class="hero-sparkle sparkle-one">✦</span><span class="hero-sparkle sparkle-two">✳</span></div>
     <div class="button-row"><button class="button button-primary" id="create-open">＋ Создать группу</button><button class="button button-quiet" id="join-open">Вступить по коду</button></div></section>
     <div class="toolbar"><h2>Ваши группы</h2><span class="role">${groupSummaries.length} ${groupSummaries.length === 1 ? 'группа' : 'групп'}</span></div>
     ${groupSummaries.length ? `<div class="group-grid">${groupCards}</div>` : `<section class="empty-state"><div class="empty-icon">❄</div><h3>Здесь пока тихо</h3><p>Создайте первую группу или присоединитесь к обмену по приглашению.</p><div class="button-row" style="justify-content:center"><button class="button button-primary" id="empty-create">Создать группу</button><button class="button button-quiet" id="empty-join">Ввести код</button></div></section>`}`;
