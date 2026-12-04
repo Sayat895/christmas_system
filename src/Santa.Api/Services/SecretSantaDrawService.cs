@@ -9,36 +9,76 @@ public sealed class SecretSantaDrawService
         IEnumerable<(Guid GiverId, Guid RecipientId)> exclusions)
     {
         if (participantIds.Count < 3)
-            throw new DrawException("Для жеребьёвки нужно не менее трёх участников.");
-        if (participantIds.Distinct().Count() != participantIds.Count)
-            throw new DrawException("Список участников содержит повторы.");
-
-        var participants = participantIds.ToArray();
-        var forbidden = exclusions.Select(pair => (pair.GiverId, pair.RecipientId)).ToHashSet();
-        var assignments = new Dictionary<Guid, Guid>();
-        var availableRecipients = participants.ToHashSet();
-        var random = Random.Shared;
-
-        bool AssignNext()
         {
-            if (assignments.Count == participants.Length) return true;
-            var giver = participants[assignments.Count];
-            var candidates = availableRecipients
-                .Where(recipient => recipient != giver && !forbidden.Contains((giver, recipient)))
-                .OrderBy(_ => random.Next()).ToArray();
-            foreach (var recipient in candidates)
-            {
-                assignments.Add(giver, recipient);
-                availableRecipients.Remove(recipient);
-                if (AssignNext()) return true;
-                assignments.Remove(giver);
-                availableRecipients.Add(recipient);
-            }
-            return false;
+            throw new DrawException("Для жеребьёвки нужно не менее трёх участников.");
         }
 
-        if (!AssignNext())
-            throw new DrawException("При заданных исключениях составить жеребьёвку невозможно.");
-        return assignments;
+        var participants = participantIds.ToArray();
+        if (participants.Distinct().Count() != participants.Length)
+        {
+            throw new DrawException("Список участников содержит повторы.");
+        }
+
+        var participantSet = participants.ToHashSet();
+        var excludedRecipientsByGiver = exclusions
+            .Where(exclusion => participantSet.Contains(exclusion.GiverId) && participantSet.Contains(exclusion.RecipientId))
+            .GroupBy(exclusion => exclusion.GiverId)
+            .ToDictionary(group => group.Key, group => group.Select(exclusion => exclusion.RecipientId).ToHashSet());
+        var recipientToGiver = new Dictionary<Guid, Guid>();
+        var randomizedParticipants = Shuffle(participants);
+
+        foreach (var giverId in randomizedParticipants)
+        {
+            if (!TryAssignRecipient(giverId, randomizedParticipants, excludedRecipientsByGiver, recipientToGiver, []))
+            {
+                throw new DrawException("При заданных исключениях составить жеребьёвку невозможно.");
+            }
+        }
+
+        return recipientToGiver.ToDictionary(pair => pair.Value, pair => pair.Key);
+    }
+
+    private static bool TryAssignRecipient(
+        Guid giverId,
+        IReadOnlyCollection<Guid> participantIds,
+        IReadOnlyDictionary<Guid, HashSet<Guid>> excludedRecipientsByGiver,
+        IDictionary<Guid, Guid> recipientToGiver,
+        HashSet<Guid> visitedRecipients)
+    {
+        foreach (var recipientId in participantIds)
+        {
+            if (recipientId == giverId || IsExcluded(giverId, recipientId, excludedRecipientsByGiver) || !visitedRecipients.Add(recipientId))
+            {
+                continue;
+            }
+
+            if (!recipientToGiver.TryGetValue(recipientId, out var previousGiverId)
+                || TryAssignRecipient(previousGiverId, participantIds, excludedRecipientsByGiver, recipientToGiver, visitedRecipients))
+            {
+                recipientToGiver[recipientId] = giverId;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsExcluded(
+        Guid giverId,
+        Guid recipientId,
+        IReadOnlyDictionary<Guid, HashSet<Guid>> excludedRecipientsByGiver) =>
+        excludedRecipientsByGiver.TryGetValue(giverId, out var excludedRecipients)
+        && excludedRecipients.Contains(recipientId);
+
+    private static Guid[] Shuffle(IReadOnlyCollection<Guid> participantIds)
+    {
+        var shuffledIds = participantIds.ToArray();
+        for (var lastIndex = shuffledIds.Length - 1; lastIndex > 0; lastIndex--)
+        {
+            var randomIndex = Random.Shared.Next(lastIndex + 1);
+            (shuffledIds[lastIndex], shuffledIds[randomIndex]) = (shuffledIds[randomIndex], shuffledIds[lastIndex]);
+        }
+
+        return shuffledIds;
     }
 }

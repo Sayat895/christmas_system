@@ -1,0 +1,33 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f3eb">
+  <title>Тайный Санта — обмен подарками</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Тайный Санта, главная"><span class="brand-mark">✳</span><span>тайный<span class="brand-light">санта</span></span></a>
+      <button class="button button-quiet button-small" id="settings-open" type="button" aria-label="Настройки API">Настройки</button>
+    </header>
+    <main id="app" class="main-content" aria-live="polite">
+      <div class="loading-card"><span class="spinner"></span><p>Готовим праздник…</p></div>
+    </main>
+    <footer class="site-footer"><span>Маленький сюрприз. Большое тепло.</span><span>❄</span></footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="settings-dialog" class="dialog">
+    <form id="settings-form" class="dialog-card">
+      <div class="dialog-heading"><div><p class="eyebrow">Подключение</p><h2>Настройки API</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+      <label>Адрес API<input name="baseUrl" type="url" placeholder="Оставьте пустым для текущего сайта"></label>
+      <label>Токен доступа<input name="token" type="password" autocomplete="off" placeholder="Если ваш сервер использует JWT"></label>
+      <p class="muted small-copy">В репозитории пока нет готовой авторизации. Для запросов нужен подключённый JWT сервис и MySQL.</p>
+      <div class="button-row"><button type="button" class="button button-quiet" data-close>Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
