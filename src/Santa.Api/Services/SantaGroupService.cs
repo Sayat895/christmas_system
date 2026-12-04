@@ -151,6 +151,29 @@ public sealed class SantaGroupService(
         await santaDbContext.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task Leave(Guid groupId, CancellationToken cancellationToken)
+    {
+        var member = await GetCurrentMember(groupId, cancellationToken);
+        var group = await santaDbContext.SantaGroups
+            .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
+            ?? throw new KeyNotFoundException("Группа не найдена.");
+
+        if (group.OrganizerId == member.UserId)
+        {
+            throw new InvalidOperationException("Организатор может закрыть группу, но не выйти из неё.");
+        }
+
+        EnsureGroupCanBeChanged(group);
+
+        var memberExclusions = await santaDbContext.DrawExclusions
+            .Where(exclusion => exclusion.GroupId == groupId
+                && (exclusion.GiverId == member.Id || exclusion.RecipientId == member.Id))
+            .ToListAsync(cancellationToken);
+        santaDbContext.DrawExclusions.RemoveRange(memberExclusions);
+        santaDbContext.GroupMembers.Remove(member);
+        await santaDbContext.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task Draw(Guid groupId, CancellationToken cancellationToken)
     {
         var group = await santaDbContext.SantaGroups
@@ -347,6 +370,11 @@ public sealed class SantaGroupService(
     public async Task SetRevealed(Guid groupId, bool revealed, CancellationToken cancellationToken)
     {
         var group = await GetGroupForOrganizer(groupId, cancellationToken);
+        if (revealed && DateTime.UtcNow.Date < group.GiftExchangeDate.Date)
+        {
+            throw new InvalidOperationException("Пары можно раскрыть только в день вручения.");
+        }
+
         group.PairsRevealed = revealed;
         await santaDbContext.SaveChangesAsync(cancellationToken);
     }

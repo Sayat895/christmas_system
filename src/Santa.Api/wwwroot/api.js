@@ -22,8 +22,14 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     let problem;
     try { problem = await response.json(); } catch { /* Ответ может быть без тела. */ }
-    if (response.status === 401) throw new Error('Сервер вернул 401. В проекте ещё не подключён модуль авторизации, поэтому группы откроются после интеграции JWT.');
+    if (response.status === 401) throw new Error('Вход не подтверждён (401). Проверьте токен доступа или подключите модуль авторизации.');
     if (response.status === 403) throw new Error(problem?.detail || 'У вас нет доступа к этому действию.');
+    if (response.status === 404) {
+      const requestMethod = options.method || 'GET';
+      const errorMessage = problem?.detail || problem?.title || 'Ресурс не найден.';
+      throw new Error(`${errorMessage} Запрос: ${requestMethod} ${path}.`);
+    }
+
     throw new Error(problem?.detail || problem?.title || `Ошибка сервера (${response.status}).`);
   }
   if (response.status === 204) return null;
@@ -41,6 +47,7 @@ export const api = {
     body: JSON.stringify(updateGroupRequest)
   }),
   deleteGroup: groupId => request(`/api/groups/${groupId}`, { method: 'DELETE' }),
+  leaveGroup: groupId => request(`/api/groups/${groupId}/membership`, { method: 'DELETE' }),
   joinGroup: joinGroupRequest => request('/api/groups/join', {
     method: 'POST',
     body: JSON.stringify(joinGroupRequest)

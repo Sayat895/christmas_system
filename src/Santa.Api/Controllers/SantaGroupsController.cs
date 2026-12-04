@@ -33,6 +33,13 @@ public sealed class SantaGroupsController(SantaGroupService santaGroupService) :
         return NoContent();
     }
 
+    [HttpDelete("{groupId:guid}/membership")]
+    public async Task<IActionResult> Leave(Guid groupId, CancellationToken cancellationToken)
+    {
+        await santaGroupService.Leave(groupId, cancellationToken);
+        return NoContent();
+    }
+
     [HttpPost("join")]
     public async Task<IActionResult> Join(JoinGroupRequest request, CancellationToken cancellationToken) =>
         Ok(await santaGroupService.Join(request, cancellationToken));
