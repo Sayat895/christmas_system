@@ -384,7 +384,6 @@ public sealed class SantaGroupService(
         CancellationToken cancellationToken,
         bool includeMembers = false)
     {
-        var organizerId = currentUserService.UserId;
         IQueryable<SantaGroup> groupQuery = santaDbContext.SantaGroups;
         if (includeMembers)
         {
@@ -393,11 +392,8 @@ public sealed class SantaGroupService(
 
         var group = await groupQuery.SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
             ?? throw new KeyNotFoundException("Группа не найдена.");
-        if (group.OrganizerId != organizerId)
-        {
-            throw new ForbiddenAccessException("Действие доступно только организатору группы.");
-        }
 
+        EnsureOrganizer(group);
         return group;
     }
 
