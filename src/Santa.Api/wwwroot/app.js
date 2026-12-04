@@ -111,9 +111,12 @@ function renderCreate() {
     const drawDate = new Date(`${form.get('drawDate')}T12:00:00`).toISOString();
     const giftExchangeDate = new Date(`${form.get('giftExchangeDate')}T12:00:00`).toISOString();
     try {
-      const group = await api.createGroup({ name: form.get('name'), budget: Number(form.get('budget')), displayName: form.get('displayName'), drawDate, giftExchangeDate });
-      toast('Группа создана. Пригласите участников!');
-      await openGroup(group.id);
+      const createButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(createButton, async () => {
+        const group = await api.createGroup({ name: form.get('name'), budget: Number(form.get('budget')), displayName: form.get('displayName'), drawDate, giftExchangeDate });
+        toast('Группа создана. Пригласите участников!');
+        await openGroup(group.id);
+      });
     } catch (error) { showError(error); }
   });
 }
@@ -155,6 +158,17 @@ function renderGroupHeader(group, summary) {
   const drawButton = group.isOrganizer && summary.status === 'waiting'
     ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>'
     : '';
+  const menuActions = [
+    '<button class="button button-quiet button-small" id="copy-invite" type="button">Копировать приглашение</button>',
+    group.isOrganizer && summary.status === 'waiting'
+      ? '<button class="button button-quiet button-small" id="change-budget" type="button">Изменить бюджет группы</button>'
+      : '',
+    group.isOrganizer && summary.status === 'waiting'
+      ? '<button class="button button-danger button-small" id="delete-group" type="button">Удалить группу</button>'
+      : !group.isOrganizer && summary.status === 'waiting'
+        ? '<button class="button button-danger button-small" id="leave-group" type="button">Выйти из группы</button>'
+        : ''
+  ].filter(Boolean).join('');
 
   return `<section class="group-header">
     <div>
@@ -163,13 +177,17 @@ function renderGroupHeader(group, summary) {
       <p>Обмен ${formatDate(group.giftExchangeDate)} · бюджет ${escapeHtml(group.budget)} ₸</p>
     </div>
     <div class="button-row">
-      <button class="button button-quiet button-small" id="copy-invite">Копировать приглашение</button>
+      <details class="group-menu">
+        <summary class="button button-quiet button-small">Меню группы</summary>
+        <div class="group-menu-actions">${menuActions}</div>
+      </details>
       ${drawButton}
     </div>
   </section>`;
 }
 
 function renderMemberPanel(group, members, memberOptions) {
+  const canEditExclusions = group.isOrganizer && group.summary?.status === 'waiting';
   const memberRows = members.map(groupMember => `
     <div class="member">
       <span class="avatar">${escapeHtml(initials(groupMember.displayName))}</span>
@@ -178,22 +196,22 @@ function renderMemberPanel(group, members, memberOptions) {
     </div>`).join('');
 
   const exclusionRows = (group.exclusions || []).map(exclusion => `
-    <div class="reveal-row">
+    <div class="exclusion-row">
       <span>${escapeHtml(exclusion.giver)} → ${escapeHtml(exclusion.recipient)}</span>
       <button class="remove-item" data-remove-exclusion="${escapeHtml(exclusion.id)}" aria-label="Удалить исключение">×</button>
     </div>`).join('');
 
-  const exclusionSettings = group.isOrganizer ? `
+  const exclusionSettings = canEditExclusions ? `
     <div class="divider"></div>
     <h3 class="section-subtitle">Исключения жеребьёвки</h3>
     <div class="wishlist-list">${exclusionRows || '<p class="muted small-copy">Исключений пока нет.</p>'}</div>
-    <form id="exclusion-form" class="stack exclusion-form">
+    ${members.length < 2 ? '<p class="muted small-copy">Чтобы добавить ограничение, в группе должны быть хотя бы два участника.</p>' : `<form id="exclusion-form" class="stack exclusion-form">
       <div class="field-grid">
         <label>Даритель<select name="giverId" required>${memberOptions}</select></label>
         <label>Получатель<select name="recipientId" required>${memberOptions}</select></label>
       </div>
       <button class="button button-quiet button-small" type="submit">Добавить исключение</button>
-    </form>` : '';
+    </form>`}` : '';
 
   return `<section class="panel">
     <div class="panel-title"><h2>Участники</h2><span class="role">${members.length}</span></div>
@@ -215,7 +233,6 @@ function renderGroupSettingsPanel(group, summary) {
         <label>Дата вручения<input name="giftExchangeDate" type="date" required value="${dateInput(group.giftExchangeDate)}"></label>
       </div>
       <button class="button button-primary button-small" type="submit">Сохранить настройки</button>
-      <button id="delete-group" class="button button-danger button-small" type="button">Удалить группу</button>
     </form>
   </section>`;
 }
@@ -242,7 +259,8 @@ function renderProgressPanel(group) {
 }
 
 function renderRevealPanel(group) {
-  const revealButton = group.isOrganizer ? `
+  const canRevealPairs = group.pairsRevealed || new Date(group.giftExchangeDate).getTime() <= Date.now();
+  const revealButton = group.isOrganizer && canRevealPairs ? `
     <div class="divider"></div>
     <button id="reveal-toggle" class="button button-quiet button-small">${group.pairsRevealed ? 'Скрыть пары' : 'Открыть пары для всех'}</button>` : '';
 
@@ -265,7 +283,9 @@ function renderRecipientCard(summary) {
   </div>`;
 }
 
-function renderGiftStatusPanel() {
+function renderGiftStatusPanel(summary) {
+  if (summary.status === 'waiting') return '';
+
   return `<section class="panel">
     <div class="panel-title"><h2>Мой подарок</h2></div>
     <p class="muted small-copy">Обновите статус, когда купите или получите подарок.</p>
@@ -307,7 +327,7 @@ function renderGroup() {
       </div>
       <aside>
         ${renderRecipientCard(summary)}
-        ${renderGiftStatusPanel()}
+        ${renderGiftStatusPanel(summary)}
         ${renderInviteCodePanel(group)}
       </aside>
     </div>`;
@@ -316,6 +336,22 @@ function renderGroup() {
   app.querySelector('#copy-invite').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(inviteUrl); toast('Ссылка скопирована.'); }
     catch { toast(`Код приглашения: ${group.inviteCode}`); }
+  });
+  app.querySelector('#change-budget')?.addEventListener('click', () => {
+    const budgetField = app.querySelector('#group-settings input[name="budget"]');
+    budgetField?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    budgetField?.focus();
+  });
+  app.querySelector('#leave-group')?.addEventListener('click', async event => {
+    if (!confirm('Выйти из группы? После жеребьёвки выйти будет нельзя.')) return;
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await api.leaveGroup(group.id);
+        toast('Вы вышли из группы.');
+        history.replaceState(null, '', '/');
+        await loadHome();
+      });
+    } catch (error) { showError(error); }
   });
   app.querySelector('#draw')?.addEventListener('click', async event => {
     if (!confirm('Провести жеребьёвку? После неё список участников и исключения нельзя будет менять.')) return;
@@ -328,7 +364,25 @@ function renderGroup() {
     }
     catch (error) { showError(error); }
   });
-  app.querySelector('#exclusion-form')?.addEventListener('submit', async event => {
+  const exclusionForm = app.querySelector('#exclusion-form');
+  if (exclusionForm) {
+    const giverSelect = exclusionForm.elements.giverId;
+    const recipientSelect = exclusionForm.elements.recipientId;
+    const keepParticipantsDifferent = (changedSelect, otherSelect) => {
+      for (const option of otherSelect.options) {
+        option.disabled = option.value === changedSelect.value;
+      }
+
+      if (otherSelect.value === changedSelect.value) {
+        otherSelect.value = [...otherSelect.options].find(option => !option.disabled)?.value || '';
+      }
+    };
+
+    giverSelect.addEventListener('change', () => keepParticipantsDifferent(giverSelect, recipientSelect));
+    recipientSelect.addEventListener('change', () => keepParticipantsDifferent(recipientSelect, giverSelect));
+    keepParticipantsDifferent(giverSelect, recipientSelect);
+  }
+  exclusionForm?.addEventListener('submit', async event => {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     try { await api.exclusion(group.id, { giverId: form.get('giverId'), recipientId: form.get('recipientId') }); toast('Исключение сохранено.'); }
     catch (error) { showError(error); }
@@ -344,18 +398,24 @@ function renderGroup() {
       toast('Настройки группы сохранены.'); await openGroup(group.id);
     } catch (error) { showError(error); }
   });
-  app.querySelector('#delete-group')?.addEventListener('click', async () => {
+  app.querySelector('#delete-group')?.addEventListener('click', async event => {
     if (!confirm('Удалить группу? Это действие нельзя отменить.')) return;
-    try { await api.deleteGroup(group.id); toast('Группа удалена.'); await loadHome(); }
-    catch (error) { showError(error); }
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await api.deleteGroup(group.id);
+        toast('Группа удалена.');
+        history.replaceState(null, '', '/');
+        await loadHome();
+      });
+    } catch (error) { showError(error); }
   });
   setupWishlist();
-  app.querySelector('#purchased').addEventListener('click', event => updateGiftStatus(
+  app.querySelector('#purchased')?.addEventListener('click', event => updateGiftStatus(
     event.currentTarget,
     () => api.purchased(group.id),
     'Статус «подарок куплен» сохранён.'
   ));
-  app.querySelector('#received').addEventListener('click', event => updateGiftStatus(
+  app.querySelector('#received')?.addEventListener('click', event => updateGiftStatus(
     event.currentTarget,
     () => api.received(group.id),
     'Здорово, подарок получен!'
