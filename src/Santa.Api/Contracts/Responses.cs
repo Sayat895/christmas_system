@@ -1,0 +1,49 @@
+namespace Santa.Api.Contracts;
+
+public sealed record GroupAccessResponse(
+    Guid Id,
+    string Name,
+    string InviteCode,
+    decimal Budget,
+    DateTime DrawDate,
+    DateTime GiftExchangeDate);
+
+public sealed record GroupSummaryResponse(
+    Guid Id,
+    string Name,
+    decimal Budget,
+    DateTime DrawDate,
+    DateTime GiftExchangeDate,
+    string InviteCode,
+    bool IsOrganizer,
+    string Status);
+
+public sealed record GroupMemberResponse(Guid Id, string DisplayName, string? AvatarUrl, bool IsOrganizer);
+
+public sealed record DrawExclusionResponse(Guid Id, string Giver, string Recipient);
+
+public sealed record GroupDetailsResponse(
+    Guid Id,
+    string Name,
+    decimal Budget,
+    DateTime DrawDate,
+    DateTime GiftExchangeDate,
+    string InviteCode,
+    bool PairsRevealed,
+    bool IsOrganizer,
+    IReadOnlyList<GroupMemberResponse> Members,
+    IReadOnlyList<DrawExclusionResponse> Exclusions);
+
+public sealed record WishlistItemResponse(string Name, string? Url, string? Comment, string? Sizes);
+
+public sealed record WishlistResponse(string DoNotGift, IReadOnlyList<WishlistItemResponse> Items);
+
+public sealed record RecipientResponse(
+    string DisplayName,
+    string? AvatarUrl,
+    string DoNotGift,
+    IReadOnlyList<WishlistItemResponse> Wishlist);
+
+public sealed record GiftProgressResponse(int Total, int Purchased, int Received);
+
+public sealed record RevealedPairResponse(string Giver, string Recipient);

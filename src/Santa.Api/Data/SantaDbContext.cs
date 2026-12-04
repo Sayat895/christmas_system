@@ -1,0 +1,25 @@
+using Santa.Api.Domain;
+
+namespace Santa.Api.Data;
+
+public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : DbContext(options)
+{
+    public DbSet<SantaGroup> SantaGroups => Set<SantaGroup>();
+    public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+    public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
+    public DbSet<DrawExclusion> DrawExclusions => Set<DrawExclusion>();
+    public DbSet<DrawAssignment> DrawAssignments => Set<DrawAssignment>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SantaGroup>().HasIndex(group => group.InviteCode).IsUnique();
+        modelBuilder.Entity<GroupMember>().HasIndex(member => new { member.GroupId, member.UserId }).IsUnique();
+        modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.GiverId }).IsUnique();
+        modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.RecipientId }).IsUnique();
+        modelBuilder.Entity<DrawExclusion>().HasIndex(pair => new { pair.GroupId, pair.GiverId, pair.RecipientId }).IsUnique();
+        modelBuilder.Entity<SantaGroup>().Property(group => group.Budget).HasPrecision(10, 2);
+        modelBuilder.Entity<SantaGroup>().HasMany(group => group.Members).WithOne().HasForeignKey(member => member.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<SantaGroup>().HasMany(group => group.Exclusions).WithOne().HasForeignKey(exclusion => exclusion.GroupId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<GroupMember>().HasMany(member => member.Wishlist).WithOne().HasForeignKey(item => item.GroupMemberId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
