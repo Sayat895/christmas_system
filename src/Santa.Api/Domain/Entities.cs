@@ -1,0 +1,56 @@
+namespace Santa.Api.Domain;
+
+public sealed class SantaGroup
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public decimal Budget { get; set; }
+    public DateTime DrawDate { get; set; }
+    public DateTime GiftExchangeDate { get; set; }
+    public bool PairsRevealed { get; set; }
+    public string InviteCode { get; set; } = "";
+    public Guid OrganizerId { get; set; }
+    public DateTime? DrawnAt { get; set; }
+    public bool ReminderSent { get; set; }
+    public List<GroupMember> Members { get; set; } = [];
+    public List<DrawExclusion> Exclusions { get; set; } = [];
+}
+
+public sealed class GroupMember
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupId { get; set; }
+    public Guid UserId { get; set; }
+    public string DisplayName { get; set; } = "";
+    public string? AvatarUrl { get; set; }
+    public string DoNotGift { get; set; } = "";
+    public bool GiftPurchased { get; set; }
+    public bool GiftReceived { get; set; }
+    public List<WishlistItem> Wishlist { get; set; } = [];
+}
+
+public sealed class WishlistItem
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupMemberId { get; set; }
+    public string Name { get; set; } = "";
+    public string? Url { get; set; }
+    public string? Comment { get; set; }
+    public string? Sizes { get; set; }
+}
+
+public sealed class DrawExclusion
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupId { get; set; }
+    public Guid GiverId { get; set; }
+    public Guid RecipientId { get; set; }
+}
+
+public sealed class DrawAssignment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupId { get; set; }
+    public Guid GiverId { get; set; }
+    public Guid RecipientId { get; set; }
+}
