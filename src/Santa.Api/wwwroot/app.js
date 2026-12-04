@@ -1,4 +1,4 @@
-﻿import { api, connectionSettings, saveConnection } from './api.js';
+import { api, connectionSettings, saveConnection } from './api.js';
 
 const app = document.querySelector('#app');
 const settingsDialog = document.querySelector('#settings-dialog');
@@ -16,7 +16,9 @@ const safeHttpUrl = value => {
   try {
     const url = new URL(value);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
-  } catch { return ''; }
+  } catch {
+    return '';
+  }
 };
 
 function toast(message) {
@@ -30,6 +32,16 @@ function showError(error) {
   toast(error instanceof Error ? error.message : 'Не удалось выполнить действие.');
 }
 
+async function runButtonAction(button, action) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await action();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function loading(message = 'Загружаем…') {
   app.innerHTML = `<div class="loading-card"><span class="spinner"></span><p>${escapeHtml(message)}</p></div>`;
 }
@@ -40,6 +52,15 @@ function statusLabel(status) {
   return ['Жеребьёвка прошла', ''];
 }
 
+function renderWishlistItem(wishlistItem) {
+  const url = safeHttpUrl(wishlistItem.url || '');
+  const comment = wishlistItem.comment ? `<br>${escapeHtml(wishlistItem.comment)}` : '';
+  const sizes = wishlistItem.sizes ? `<br>Размер: ${escapeHtml(wishlistItem.sizes)}` : '';
+  const link = url ? `<br><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a>` : '';
+
+  return `<div class="small-copy"><strong>${escapeHtml(wishlistItem.name)}</strong>${comment}${sizes}${link}</div>`;
+}
+
 async function loadHome() {
   loading('Загружаем ваши группы…');
   try {
@@ -48,7 +69,7 @@ async function loadHome() {
     const inviteCode = new URLSearchParams(location.search).get('invite');
     if (inviteCode) openJoin(inviteCode);
   } catch (error) {
-    app.innerHTML = `<section class="connection-state"><div class="connection-copy"><p class="eyebrow">Праздник уже близко</p><h1>Готовим подарки,<br>осталась одна настройка.</h1><p>${escapeHtml(error.message)}</p><div class="button-row"><button class="button button-primary" id="settings-from-error">Настройки подключения</button><button class="button button-light" id="retry">Проверить снова</button></div></div><div class="connection-scene" aria-hidden="true"><div class="scene-star">✦</div><div class="scene-tree"><span>●</span><span>●</span><span>●</span></div><div class="scene-gift">🎁</div><div class="scene-snow scene-snow-one">✳</div><div class="scene-snow scene-snow-two">✦</div></div></section>`;
+    app.innerHTML = `<section class="connection-state"><div class="connection-copy"><p class="eyebrow">Тайный Санта</p><h1>Не удалось загрузить ваши группы.</h1><p>${escapeHtml(error.message)}</p><div class="button-row"><button class="button button-primary" id="settings-from-error">Настройки подключения</button><button class="button button-light" id="retry">Попробовать снова</button></div></div><div class="connection-scene" aria-hidden="true"><div class="scene-star">✦</div><div class="scene-tree"><span>●</span><span>●</span><span>●</span></div><div class="scene-gift">🎁</div><div class="scene-snow scene-snow-one">✳</div><div class="scene-snow scene-snow-two">✦</div></div></section>`;
     app.querySelector('#retry').addEventListener('click', loadHome);
     app.querySelector('#settings-from-error').addEventListener('click', () => document.querySelector('#settings-open').click());
     const inviteCode = new URLSearchParams(location.search).get('invite');
@@ -57,18 +78,18 @@ async function loadHome() {
 }
 
 function renderHome() {
-  const groupCards = groupSummaries.map(group => {
-    const [label, style] = statusLabel(group.status);
-    return `<button class="group-card" data-group="${escapeHtml(group.id)}" aria-label="Открыть группу ${escapeHtml(group.name)}">
+  const groupCards = groupSummaries.map(groupSummary => {
+    const [label, style] = statusLabel(groupSummary.status);
+    return `<button class="group-card" data-group="${escapeHtml(groupSummary.id)}" aria-label="Открыть группу ${escapeHtml(groupSummary.name)}">
       <div class="card-top"><span class="eyebrow">Обмен подарками</span><span class="status ${style}">${label}</span></div>
-      <h3>${escapeHtml(group.name)}</h3><p>Бюджет до ${escapeHtml(group.budget)} ₸</p>
-      <div class="card-bottom"><span class="role">${group.isOrganizer ? 'Организатор' : 'Участник'}</span><span class="role">${formatDate(group.giftExchangeDate)}</span></div>
+      <h3>${escapeHtml(groupSummary.name)}</h3><p>Бюджет до ${escapeHtml(groupSummary.budget)} ₸</p>
+      <div class="card-bottom"><span class="role">${groupSummary.isOrganizer ? 'Организатор' : 'Участник'}</span><span class="role">${formatDate(groupSummary.giftExchangeDate)}</span></div>
     </button>`;
   }).join('');
-  app.innerHTML = `<section class="hero"><div class="hero-copy"><p class="eyebrow">Подарки с душой · зима 2026</p><h1>Новый год теплее,<br>когда он общий.</h1><p>Соберите близких вокруг ёлки, обменяйтесь желаниями и подарите друг другу немного волшебства.</p></div><div class="holiday-scene" aria-hidden="true"><div class="hero-tree"><span class="tree-star">✦</span><i class="tree-bauble bauble-one"></i><i class="tree-bauble bauble-two"></i><i class="tree-bauble bauble-three"></i></div><div class="hero-gift">🎁</div><span class="hero-sparkle sparkle-one">✦</span><span class="hero-sparkle sparkle-two">✳</span></div>
+  app.innerHTML = `<section class="hero"><div class="hero-copy"><p class="eyebrow">Тайный Санта · сезон 2026</p><h1>Соберите свою компанию<br>для Тайного Санты.</h1><p>Укажите бюджет и дату обмена, отправьте друзьям приглашение. После жеребьёвки каждый увидит только своего получателя.</p></div><div class="holiday-scene" aria-hidden="true"><div class="hero-tree"><span class="tree-star">✦</span><i class="tree-bauble bauble-one"></i><i class="tree-bauble bauble-two"></i><i class="tree-bauble bauble-three"></i></div><div class="hero-gift">🎁</div><span class="hero-sparkle sparkle-one">✦</span><span class="hero-sparkle sparkle-two">✳</span></div>
     <div class="button-row"><button class="button button-primary" id="create-open">＋ Создать группу</button><button class="button button-quiet" id="join-open">Вступить по коду</button></div></section>
     <div class="toolbar"><h2>Ваши группы</h2><span class="role">${groupSummaries.length} ${groupSummaries.length === 1 ? 'группа' : 'групп'}</span></div>
-    ${groupSummaries.length ? `<div class="group-grid">${groupCards}</div>` : `<section class="empty-state"><div class="empty-icon">❄</div><h3>Здесь пока тихо</h3><p>Создайте первую группу или присоединитесь к обмену по приглашению.</p><div class="button-row" style="justify-content:center"><button class="button button-primary" id="empty-create">Создать группу</button><button class="button button-quiet" id="empty-join">Ввести код</button></div></section>`}`;
+    ${groupSummaries.length ? `<div class="group-grid">${groupCards}</div>` : `<section class="empty-state"><div class="empty-icon">❄</div><h3>Здесь пока тихо</h3><p>Создайте первую группу или присоединитесь к обмену по приглашению.</p><div class="button-row button-row-centered"><button class="button button-primary" id="empty-create">Создать группу</button><button class="button button-quiet" id="empty-join">Ввести код</button></div></section>`}`;
   app.querySelector('#create-open')?.addEventListener('click', renderCreate);
   app.querySelector('#join-open')?.addEventListener('click', () => openJoin());
   app.querySelector('#empty-create')?.addEventListener('click', renderCreate);
@@ -77,7 +98,7 @@ function renderHome() {
 }
 
 function renderCreate() {
-  app.innerHTML = `<button class="back-link" id="home">← Все группы</button><section class="hero" style="margin-top:25px"><div><p class="eyebrow">Начнём праздник</p><h1>Создать группу</h1><p>Задайте правила обмена и поделитесь приглашением с участниками.</p></div></section>
+  app.innerHTML = `<button class="back-link" id="home">← Все группы</button><section class="hero create-hero"><div><p class="eyebrow">Начнём праздник</p><h1>Создать группу</h1><p>Задайте правила обмена и поделитесь приглашением с участниками.</p></div></section>
     <form id="create-form" class="panel stack"><label>Название группы<input name="name" required maxlength="100" placeholder="Например, Семья Ивановых"></label>
       <div class="field-grid"><label>Бюджет подарка, ₸<input name="budget" type="number" min="0" step="100" required placeholder="10000"></label><label>Ваше имя<input name="displayName" required maxlength="80" placeholder="Как вас будут видеть"></label>
       <label>Дата жеребьёвки<input name="drawDate" type="date" min="${todayInput()}" required></label><label>Дата вручения<input name="giftExchangeDate" type="date" min="${todayInput()}" required></label></div>
@@ -129,37 +150,182 @@ async function openGroup(groupId) {
   } catch (error) { showError(error); await loadHome(); }
 }
 
+function renderGroupHeader(group, summary) {
+  const role = group.isOrganizer ? 'Организатор' : 'Участник';
+  const drawButton = group.isOrganizer && summary.status === 'waiting'
+    ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>'
+    : '';
+
+  return `<section class="group-header">
+    <div>
+      <p class="eyebrow">Ваша группа · ${role}</p>
+      <h1>${escapeHtml(group.name)}</h1>
+      <p>Обмен ${formatDate(group.giftExchangeDate)} · бюджет ${escapeHtml(group.budget)} ₸</p>
+    </div>
+    <div class="button-row">
+      <button class="button button-quiet button-small" id="copy-invite">Копировать приглашение</button>
+      ${drawButton}
+    </div>
+  </section>`;
+}
+
+function renderMemberPanel(group, members, memberOptions) {
+  const memberRows = members.map(groupMember => `
+    <div class="member">
+      <span class="avatar">${escapeHtml(initials(groupMember.displayName))}</span>
+      <span>${escapeHtml(groupMember.displayName)}</span>
+      ${groupMember.isOrganizer ? '<span class="member-meta">организатор</span>' : ''}
+    </div>`).join('');
+
+  const exclusionRows = (group.exclusions || []).map(exclusion => `
+    <div class="reveal-row">
+      <span>${escapeHtml(exclusion.giver)} → ${escapeHtml(exclusion.recipient)}</span>
+      <button class="remove-item" data-remove-exclusion="${escapeHtml(exclusion.id)}" aria-label="Удалить исключение">×</button>
+    </div>`).join('');
+
+  const exclusionSettings = group.isOrganizer ? `
+    <div class="divider"></div>
+    <h3 class="section-subtitle">Исключения жеребьёвки</h3>
+    <div class="wishlist-list">${exclusionRows || '<p class="muted small-copy">Исключений пока нет.</p>'}</div>
+    <form id="exclusion-form" class="stack exclusion-form">
+      <div class="field-grid">
+        <label>Даритель<select name="giverId" required>${memberOptions}</select></label>
+        <label>Получатель<select name="recipientId" required>${memberOptions}</select></label>
+      </div>
+      <button class="button button-quiet button-small" type="submit">Добавить исключение</button>
+    </form>` : '';
+
+  return `<section class="panel">
+    <div class="panel-title"><h2>Участники</h2><span class="role">${members.length}</span></div>
+    <div class="member-list">${memberRows}</div>
+    ${exclusionSettings}
+  </section>`;
+}
+
+function renderGroupSettingsPanel(group, summary) {
+  if (!group.isOrganizer || summary.status !== 'waiting') return '';
+
+  return `<section class="panel">
+    <div class="panel-title"><h2>Настройки группы</h2></div>
+    <form id="group-settings" class="stack">
+      <label>Название<input name="name" maxlength="100" required value="${escapeHtml(group.name)}"></label>
+      <div class="field-grid">
+        <label>Бюджет, ₸<input name="budget" type="number" min="0" step="100" required value="${escapeHtml(group.budget)}"></label>
+        <label>Дата жеребьёвки<input name="drawDate" type="date" required value="${dateInput(group.drawDate)}"></label>
+        <label>Дата вручения<input name="giftExchangeDate" type="date" required value="${dateInput(group.giftExchangeDate)}"></label>
+      </div>
+      <button class="button button-primary button-small" type="submit">Сохранить настройки</button>
+      <button id="delete-group" class="button button-danger button-small" type="button">Удалить группу</button>
+    </form>
+  </section>`;
+}
+
+function renderWishlistPanel() {
+  return `<section class="panel">
+    <div class="panel-title"><h2>Мой вишлист</h2></div>
+    <form id="wishlist-form" class="stack">
+      <div id="wishlist-items"></div>
+      <button type="button" class="button button-quiet button-small" id="add-wishlist">＋ Добавить пожелание</button>
+      <label>Что точно не дарить<textarea name="doNotGift" maxlength="1000" placeholder="Например: сладости, ароматические свечи"></textarea></label>
+      <button class="button button-primary" type="submit">Сохранить вишлист</button>
+    </form>
+  </section>`;
+}
+
+function renderProgressPanel(group) {
+  if (!group.isOrganizer) return '';
+
+  return `<section class="panel">
+    <div class="panel-title"><h2>Прогресс обмена</h2><span class="eyebrow">Без имён и пар</span></div>
+    <div id="progress-panel" class="muted small-copy">Загружаем…</div>
+  </section>`;
+}
+
+function renderRevealPanel(group) {
+  const revealButton = group.isOrganizer ? `
+    <div class="divider"></div>
+    <button id="reveal-toggle" class="button button-quiet button-small">${group.pairsRevealed ? 'Скрыть пары' : 'Открыть пары для всех'}</button>` : '';
+
+  return `<section class="panel">
+    <div class="panel-title"><h2>Раскрытие пар</h2></div>
+    <div id="reveal-panel" class="muted small-copy">Загрузка списка пар…</div>
+    ${revealButton}
+  </section>`;
+}
+
+function renderRecipientCard(summary) {
+  const recipientMessage = summary.status === 'waiting'
+    ? 'Получатель появится после жеребьёвки.'
+    : 'Загружаем карточку получателя…';
+
+  return `<div id="recipient-panel" class="recipient-card">
+    <span class="recipient-gift">🎁</span>
+    <p class="eyebrow">Ваш секретный получатель</p>
+    <div class="muted small-copy">${recipientMessage}</div>
+  </div>`;
+}
+
+function renderGiftStatusPanel() {
+  return `<section class="panel">
+    <div class="panel-title"><h2>Мой подарок</h2></div>
+    <p class="muted small-copy">Обновите статус, когда купите или получите подарок.</p>
+    <div class="button-row">
+      <button id="purchased" class="button button-quiet button-small">Подарок куплен</button>
+      <button id="received" class="button button-primary button-small">Подарок получен</button>
+    </div>
+  </section>`;
+}
+
+function renderInviteCodePanel(group) {
+  if (!group.isOrganizer) return '';
+
+  return `<section class="panel">
+    <p class="eyebrow">Код группы</p>
+    <p class="invite-code">${escapeHtml(group.inviteCode)}</p>
+    <p class="muted small-copy">Пришлите участникам код или ссылку-приглашение.</p>
+  </section>`;
+}
+
 function renderGroup() {
   const group = activeGroup;
   const summary = group.summary || {};
   const inviteUrl = `${location.origin}/?invite=${encodeURIComponent(group.inviteCode)}`;
   const members = group.members || [];
-  const options = members.map(member => `<option value="${escapeHtml(member.id)}">${escapeHtml(member.displayName)}</option>`).join('');
-  app.innerHTML = `<button class="back-link" id="home">← Все группы</button>
-    <section class="group-header"><div><p class="eyebrow">${group.isOrganizer ? 'Ваша группа · Организатор' : 'Ваша группа · Участник'}</p><h1>${escapeHtml(group.name)}</h1><p>Обмен ${formatDate(group.giftExchangeDate)} · бюджет ${escapeHtml(group.budget)} ₸</p></div>
-      <div class="button-row"><button class="button button-quiet button-small" id="copy-invite">Копировать приглашение</button>${group.isOrganizer && summary.status === 'waiting' ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>' : ''}</div></section>
+  const memberOptions = members.map(groupMember => `
+    <option value="${escapeHtml(groupMember.id)}">${escapeHtml(groupMember.displayName)}</option>`).join('');
+  app.innerHTML = `
+    <button class="back-link" id="home">← Все группы</button>
+    ${renderGroupHeader(group, summary)}
     <section class="notice">Пары участников скрыты от организатора и других участников. Каждый видит только своего получателя.</section>
-    <div class="group-layout"><div>
-      <section class="panel"><div class="panel-title"><h2>Участники</h2><span class="role">${members.length}</span></div><div class="member-list">${members.map(member => `<div class="member"><span class="avatar">${escapeHtml(initials(member.displayName))}</span><span>${escapeHtml(member.displayName)}</span>${member.isOrganizer ? '<span class="member-meta">организатор</span>' : ''}</div>`).join('')}</div>
-        ${group.isOrganizer ? `<div class="divider"></div><h3 style="font-size:13px;margin-bottom:12px">Исключения жеребьёвки</h3><div class="wishlist-list">${(group.exclusions || []).map(exclusion => `<div class="reveal-row"><span>${escapeHtml(exclusion.giver)} → ${escapeHtml(exclusion.recipient)}</span><button class="remove-item" data-remove-exclusion="${escapeHtml(exclusion.id)}" aria-label="Удалить исключение">×</button></div>`).join('') || '<p class="muted small-copy">Исключений пока нет.</p>'}</div><form id="exclusion-form" class="stack" style="margin-top:13px"><div class="field-grid"><label>Даритель<select name="giverId" required>${options}</select></label><label>Получатель<select name="recipientId" required>${options}</select></label></div><button class="button button-quiet button-small" type="submit">Добавить исключение</button></form>` : ''}
-      </section>
-      ${group.isOrganizer && summary.status === 'waiting' ? `<section class="panel"><div class="panel-title"><h2>Настройки группы</h2></div><form id="group-settings" class="stack"><label>Название<input name="name" maxlength="100" required value="${escapeHtml(group.name)}"></label><div class="field-grid"><label>Бюджет, ₸<input name="budget" type="number" min="0" step="100" required value="${escapeHtml(group.budget)}"></label><label>Дата жеребьёвки<input name="drawDate" type="date" required value="${dateInput(group.drawDate)}"></label><label>Дата вручения<input name="giftExchangeDate" type="date" required value="${dateInput(group.giftExchangeDate)}"></label></div><button class="button button-primary button-small" type="submit">Сохранить настройки</button><button id="delete-group" class="button button-danger button-small" type="button">Удалить группу</button></form></section>` : ''}
-      <section class="panel"><div class="panel-title"><h2>Мой вишлист</h2></div><form id="wishlist-form" class="stack"><div id="wishlist-items"></div><button type="button" class="button button-quiet button-small" id="add-wishlist">＋ Добавить пожелание</button><label>Что точно не дарить<textarea name="doNotGift" maxlength="1000" placeholder="Например: сладости, ароматические свечи"></textarea></label><button class="button button-primary" type="submit">Сохранить вишлист</button></form></section>
-      ${group.isOrganizer ? `<section class="panel"><div class="panel-title"><h2>Прогресс обмена</h2><span class="eyebrow">Без имён и пар</span></div><div id="progress-panel" class="muted small-copy">Загружаем…</div></section>` : ''}
-      <section class="panel"><div class="panel-title"><h2>Раскрытие пар</h2></div><div id="reveal-panel" class="muted small-copy">Загрузка списка пар…</div>${group.isOrganizer ? `<div class="divider"></div><button id="reveal-toggle" class="button button-quiet button-small">${group.pairsRevealed ? 'Скрыть пары' : 'Открыть пары для всех'}</button>` : ''}</section>
-    </div><aside><div id="recipient-panel" class="recipient-card"><span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><div class="muted small-copy">${summary.status === 'waiting' ? 'Получатель появится после жеребьёвки.' : 'Загружаем карточку получателя…'}</div></div>
-      <section class="panel"><div class="panel-title"><h2>Мой подарок</h2></div><p class="muted small-copy">Обновите статус, когда купите или получите подарок.</p><div class="button-row"><button id="purchased" class="button button-quiet button-small">Подарок куплен</button><button id="received" class="button button-primary button-small">Подарок получен</button></div></section>
-      ${group.isOrganizer ? `<section class="panel"><p class="eyebrow">Код группы</p><p style="font-size:19px;font-weight:800;letter-spacing:.12em;margin:8px 0">${escapeHtml(group.inviteCode)}</p><p class="muted small-copy">Пришлите участникам код или ссылку-приглашение.</p></section>` : ''}
-    </aside></div>`;
+    <div class="group-layout">
+      <div>
+        ${renderMemberPanel(group, members, memberOptions)}
+        ${renderGroupSettingsPanel(group, summary)}
+        ${renderWishlistPanel()}
+        ${renderProgressPanel(group)}
+        ${renderRevealPanel(group)}
+      </div>
+      <aside>
+        ${renderRecipientCard(summary)}
+        ${renderGiftStatusPanel()}
+        ${renderInviteCodePanel(group)}
+      </aside>
+    </div>`;
 
   app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
   app.querySelector('#copy-invite').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(inviteUrl); toast('Ссылка скопирована.'); }
     catch { toast(`Код приглашения: ${group.inviteCode}`); }
   });
-  app.querySelector('#draw')?.addEventListener('click', async () => {
+  app.querySelector('#draw')?.addEventListener('click', async event => {
     if (!confirm('Провести жеребьёвку? После неё список участников и исключения нельзя будет менять.')) return;
-    try { await api.draw(group.id); toast('Жеребьёвка проведена!'); await openGroup(group.id); }
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await api.draw(group.id);
+        toast('Жеребьёвка проведена!');
+        await openGroup(group.id);
+      });
+    }
     catch (error) { showError(error); }
   });
   app.querySelector('#exclusion-form')?.addEventListener('submit', async event => {
@@ -184,8 +350,16 @@ function renderGroup() {
     catch (error) { showError(error); }
   });
   setupWishlist();
-  app.querySelector('#purchased').addEventListener('click', () => updateGiftStatus(api.purchased(group.id), 'Статус «подарок куплен» сохранён.'));
-  app.querySelector('#received').addEventListener('click', () => updateGiftStatus(api.received(group.id), 'Здорово, подарок получен!'));
+  app.querySelector('#purchased').addEventListener('click', event => updateGiftStatus(
+    event.currentTarget,
+    () => api.purchased(group.id),
+    'Статус «подарок куплен» сохранён.'
+  ));
+  app.querySelector('#received').addEventListener('click', event => updateGiftStatus(
+    event.currentTarget,
+    () => api.received(group.id),
+    'Здорово, подарок получен!'
+  ));
   app.querySelector('#reveal-toggle')?.addEventListener('click', async () => {
     try { await api.setRevealed(group.id, !group.pairsRevealed); toast('Настройка раскрытия обновлена.'); await openGroup(group.id); }
     catch (error) { showError(error); }
@@ -197,40 +371,52 @@ function renderGroup() {
 
 function setupWishlist() {
   const list = app.querySelector('#wishlist-items');
-  const saveButton = app.querySelector('#wishlist-form button[type="submit"]');
-  const addRow = (item = {}) => {
-    const row = document.createElement('div');
-    row.className = 'wishlist-row';
-    row.innerHTML = '<label>Пожелание<input name="itemName" maxlength="140" placeholder="Например, книга"></label><label>Ссылка<input name="itemUrl" type="url" placeholder="https://"></label><label>Размеры<input name="itemSizes" maxlength="100" placeholder="Размер, цвет"></label><label>Комментарий<input name="itemComment" maxlength="300" placeholder="Издание или детали"></label><button type="button" class="remove-item" aria-label="Удалить пожелание">×</button>';
-    row.querySelector('[name="itemName"]').value = item.name || '';
-    row.querySelector('[name="itemUrl"]').value = item.url || '';
-    row.querySelector('[name="itemSizes"]').value = item.sizes || '';
-    row.querySelector('[name="itemComment"]').value = item.comment || '';
-    row.querySelector('.remove-item').addEventListener('click', () => row.remove());
-    list.append(row);
+  const wishlistForm = app.querySelector('#wishlist-form');
+  const setFormDisabled = disabled => {
+    wishlistForm.querySelectorAll('input, textarea, button').forEach(control => {
+      control.disabled = disabled;
+    });
   };
-  app.querySelector('#add-wishlist').addEventListener('click', addRow);
-  api.getWishlist(activeGroup.id).then(saved => {
+  const addWishlistItem = (wishlistItem = {}) => {
+    const wishlistRow = document.createElement('div');
+    wishlistRow.className = 'wishlist-row';
+    wishlistRow.innerHTML = '<label>Пожелание<input name="itemName" maxlength="140" placeholder="Например, книга"></label><label>Ссылка<input name="itemUrl" type="url" placeholder="https://"></label><label>Размеры<input name="itemSizes" maxlength="100" placeholder="Размер, цвет"></label><label>Комментарий<input name="itemComment" maxlength="300" placeholder="Издание или детали"></label><button type="button" class="remove-item" aria-label="Удалить пожелание">×</button>';
+    wishlistRow.querySelector('[name="itemName"]').value = wishlistItem.name || '';
+    wishlistRow.querySelector('[name="itemUrl"]').value = wishlistItem.url || '';
+    wishlistRow.querySelector('[name="itemSizes"]').value = wishlistItem.sizes || '';
+    wishlistRow.querySelector('[name="itemComment"]').value = wishlistItem.comment || '';
+    wishlistRow.querySelector('.remove-item').addEventListener('click', () => wishlistRow.remove());
+    list.append(wishlistRow);
+  };
+  setFormDisabled(true);
+  list.textContent = 'Загружаем вишлист…';
+  app.querySelector('#add-wishlist').addEventListener('click', () => addWishlistItem());
+  api.getWishlist(activeGroup.id).then(savedWishlist => {
     list.replaceChildren();
-    if (saved.items.length) saved.items.forEach(addRow);
-    else addRow();
-    app.querySelector('#wishlist-form').elements.doNotGift.value = saved.doNotGift || '';
+    if (savedWishlist.items.length) savedWishlist.items.forEach(addWishlistItem);
+    else addWishlistItem();
+    wishlistForm.elements.doNotGift.value = savedWishlist.doNotGift || '';
+    setFormDisabled(false);
   }).catch(error => {
     list.innerHTML = `<p class="muted small-copy">Не удалось загрузить вишлист: ${escapeHtml(error.message)}</p>`;
-    saveButton.disabled = true;
   });
-  app.querySelector('#wishlist-form').addEventListener('submit', async event => {
+  wishlistForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const rows = [...list.querySelectorAll('.wishlist-row')];
-    const items = rows.map(row => ({ name: row.querySelector('[name="itemName"]').value.trim(), url: row.querySelector('[name="itemUrl"]').value.trim() || null, comment: row.querySelector('[name="itemComment"]').value.trim() || null, sizes: row.querySelector('[name="itemSizes"]').value.trim() || null })).filter(item => item.name);
+    const wishlistRows = [...list.querySelectorAll('.wishlist-row')];
+    const wishlistItems = wishlistRows.map(wishlistRow => ({ name: wishlistRow.querySelector('[name="itemName"]').value.trim(), url: wishlistRow.querySelector('[name="itemUrl"]').value.trim() || null, comment: wishlistRow.querySelector('[name="itemComment"]').value.trim() || null, sizes: wishlistRow.querySelector('[name="itemSizes"]').value.trim() || null })).filter(wishlistItem => wishlistItem.name);
     const doNotGift = event.currentTarget.elements.doNotGift.value;
-    try { await api.wishlist(activeGroup.id, { doNotGift, items }); toast('Вишлист сохранён.'); }
+    try { await api.wishlist(activeGroup.id, { doNotGift, items: wishlistItems }); toast('Вишлист сохранён.'); }
     catch (error) { showError(error); }
   });
 }
 
-async function updateGiftStatus(operation, message) {
-  try { await operation; toast(message); }
+async function updateGiftStatus(button, operation, message) {
+  try {
+    await runButtonAction(button, async () => {
+      await operation();
+      toast(message);
+    });
+  }
   catch (error) { showError(error); }
 }
 
@@ -239,8 +425,8 @@ async function loadRecipient() {
   if (activeGroup.summary?.status === 'waiting') return;
   try {
     const recipient = await api.recipient(activeGroup.id);
-    panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" style="border-radius:50%">` : ''}
-      ${recipient.doNotGift ? `<div class="divider"></div><p><strong>Не дарить:</strong> ${escapeHtml(recipient.doNotGift)}</p>` : ''}<div class="divider"></div><p class="eyebrow">Вишлист</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(item => { const url = safeHttpUrl(item.url || ''); return `<div class="small-copy"><strong>${escapeHtml(item.name)}</strong>${item.comment ? `<br>${escapeHtml(item.comment)}` : ''}${item.sizes ? `<br>Размер: ${escapeHtml(item.sizes)}` : ''}${url ? `<br><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a>` : ''}</div>`; }).join('') : '<span class="muted small-copy">Пока без пожеланий.</span>'}</div>`;
+    panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" class="recipient-avatar">` : ''}
+      ${recipient.doNotGift ? `<div class="divider"></div><p><strong>Не дарить:</strong> ${escapeHtml(recipient.doNotGift)}</p>` : ''}<div class="divider"></div><p class="eyebrow">Вишлист</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Пока без пожеланий.</span>'}</div>`;
   } catch (error) { panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><p class="muted small-copy">${escapeHtml(error.message)}</p>`; }
 }
 
@@ -250,15 +436,15 @@ async function loadProgress() {
     const progress = await api.progress(activeGroup.id);
     const bought = progress.total ? Math.round(progress.purchased / progress.total * 100) : 0;
     const received = progress.total ? Math.round(progress.received / progress.total * 100) : 0;
-    panel.innerHTML = `<div class="progress-label"><span>Подарки куплены</span><span>${progress.purchased} / ${progress.total}</span></div><div class="progress-track"><div class="progress-fill" style="width:${bought}%"></div></div><div class="progress-label" style="margin-top:15px"><span>Подарки получены</span><span>${progress.received} / ${progress.total}</span></div><div class="progress-track"><div class="progress-fill" style="width:${received}%"></div></div>`;
+    panel.innerHTML = `<div class="progress-label"><span>Подарки куплены</span><span>${progress.purchased} / ${progress.total}</span></div><div class="progress-track"><div class="progress-fill" style="width:${bought}%"></div></div><div class="progress-label progress-label-spaced"><span>Подарки получены</span><span>${progress.received} / ${progress.total}</span></div><div class="progress-track"><div class="progress-fill" style="width:${received}%"></div></div>`;
   } catch (error) { panel.textContent = error.message; }
 }
 
 async function loadReveal() {
   const panel = app.querySelector('#reveal-panel');
   try {
-    const pairs = await api.reveal(activeGroup.id);
-    panel.innerHTML = pairs.length ? pairs.map(pair => `<div class="reveal-row"><span>${escapeHtml(pair.giver)}</span><span>→</span><strong>${escapeHtml(pair.recipient)}</strong></div>`).join('') : 'Пары появятся после жеребьёвки.';
+    const revealedPairs = await api.reveal(activeGroup.id);
+    panel.innerHTML = revealedPairs.length ? revealedPairs.map(revealedPair => `<div class="reveal-row"><span>${escapeHtml(revealedPair.giver)}</span><span>→</span><strong>${escapeHtml(revealedPair.recipient)}</strong></div>`).join('') : 'Пары появятся после жеребьёвки.';
   } catch (error) { panel.textContent = error.message; }
 }
 

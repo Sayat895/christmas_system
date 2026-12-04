@@ -25,8 +25,12 @@ builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-var connectionString = builder.Configuration.GetConnectionString("Santa")
-    ?? "Server=localhost;Database=secret_santa;User=root;Password=";
+var connectionString = builder.Configuration.GetConnectionString("Santa");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("Укажите строку подключения к базе данных Santa в настройках.");
+}
+
 builder.Services.AddDbContext<SantaDbContext>(options =>
     options.UseMySql(connectionString, new MySqlServerVersion(new Version(8, 0, 36))));
 builder.Services.AddHostedService<SantaScheduler>();

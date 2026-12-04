@@ -1,24 +1,27 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f6f3eb">
+  <meta name="theme-color" content="#12352d">
   <title>Тайный Санта — обмен подарками</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Тайный Санта, главная"><span class="brand-mark">✳</span><span>тайный<span class="brand-light">санта</span></span></a>
+      <a class="brand" href="/" aria-label="Тайный Санта, главная"><span class="brand-mark">✳</span><span>Тайный<span class="brand-light"> Санта</span></span></a>
       <button class="button button-quiet button-small" id="settings-open" type="button" aria-label="Настройки API">Настройки</button>
     </header>
     <div class="garland" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <main id="app" class="main-content" aria-live="polite">
       <div class="loading-card"><span class="spinner"></span><p>Готовим праздник…</p></div>
     </main>
-    <footer class="site-footer"><span>Маленький сюрприз. Большое тепло.</span><span>❄</span></footer>
+    <footer class="site-footer"><span>Создайте группу и отправьте друзьям приглашение.</span><span>❄</span></footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="settings-dialog" class="dialog">
