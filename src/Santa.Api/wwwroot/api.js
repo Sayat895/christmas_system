@@ -1,8 +1,25 @@
 ﻿const API_BASE_KEY = 'santa.apiBase';
 const ACCESS_TOKEN_KEY = 'santa.authToken';
 
+const isLoopbackHost = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
+
 function resolveApiBaseUrl() {
-  return (localStorage.getItem(API_BASE_KEY) || window.location.origin).replace(/\/$/, '');
+  const configuredApiBase = localStorage.getItem(API_BASE_KEY);
+  if (!configuredApiBase) return window.location.origin;
+
+  let configuredHost;
+  try {
+    configuredHost = new URL(configuredApiBase, window.location.origin).hostname;
+  } catch {
+    return configuredApiBase.replace(/\/$/, '');
+  }
+
+  if (isLoopbackHost(configuredHost) && !isLoopbackHost(window.location.hostname)) {
+    localStorage.removeItem(API_BASE_KEY);
+    return window.location.origin;
+  }
+
+  return configuredApiBase.replace(/\/$/, '');
 }
 
 export async function request(path, options = {}) {
