@@ -60,6 +60,7 @@ public sealed class UserAccount
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Email { get; set; } = "";
     public string DisplayName { get; set; } = "";
+    public string? AvatarUrl { get; set; }
     public string PasswordHash { get; set; } = "";
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
@@ -90,4 +91,13 @@ public sealed class EmailOutboxMessage
     public DateTime? SentAtUtc { get; set; }
     public int AttemptCount { get; set; }
     public string? LastError { get; set; }
+}
+
+public sealed class AnonymousChatMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid DrawAssignmentId { get; set; }
+    public Guid SenderMemberId { get; set; }
+    public string Text { get; set; } = "";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

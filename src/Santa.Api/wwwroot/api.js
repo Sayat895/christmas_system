@@ -55,7 +55,7 @@ export async function request(path, options = {}) {
       throw new Error(`${errorMessage} Запрос: ${requestMethod} ${path}.`);
     }
 
-    throw new Error(problem?.detail || validationMessage || problem?.title || `Ошибка сервера (${response.status}).`);
+    throw new Error(problem?.detail || validationMessage || problem?.message || problem?.title || `Ошибка сервера (${response.status}).`);
   }
   if (response.status === 204) return null;
   if (responseType === 'blob') return response.blob();
@@ -72,6 +72,10 @@ export const api = {
     body: JSON.stringify(loginRequest)
   }),
   me: () => request('/api/auth/me'),
+  updateProfile: profile => request('/api/auth/me', {
+    method: 'PUT',
+    body: JSON.stringify(profile)
+  }),
   accountDeletionImpact: () => request('/api/auth/me/deletion-impact'),
   deleteAccount: requestBody => request('/api/auth/me', {
     method: 'DELETE',
@@ -79,6 +83,7 @@ export const api = {
   }),
   notifications: () => request('/api/notifications'),
   unreadNotificationCount: () => request('/api/notifications/unread-count'),
+  sendTestEmail: () => request('/api/notifications/test-email', { method: 'POST' }),
   markNotificationRead: notificationId => request(`/api/notifications/${notificationId}/read`, {
     method: 'PUT'
   }),
@@ -104,6 +109,12 @@ export const api = {
   group: groupId => request(`/api/groups/${groupId}`),
   draw: groupId => request(`/api/groups/${groupId}/draw`, { method: 'POST' }),
   recipient: groupId => request(`/api/groups/${groupId}/recipient`),
+  chatConversations: groupId => request(`/api/groups/${groupId}/chat`),
+  chatMessages: (groupId, assignmentId) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`),
+  sendChatMessage: (groupId, assignmentId, text) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ text })
+  }),
   getWishlist: groupId => request(`/api/groups/${groupId}/wishlist`),
   wishlist: (groupId, wishlistRequest) => request(`/api/groups/${groupId}/wishlist`, {
     method: 'PUT',

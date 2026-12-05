@@ -7,7 +7,9 @@ namespace Santa.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/notifications")]
-public sealed class NotificationsController(AppNotificationService notificationService) : ControllerBase
+public sealed class NotificationsController(
+    AppNotificationService notificationService,
+    EmailTestService emailTestService) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<AppNotificationResponse>> List(CancellationToken cancellationToken) =>
@@ -22,5 +24,16 @@ public sealed class NotificationsController(AppNotificationService notificationS
     {
         await notificationService.MarkRead(notificationId, cancellationToken);
         return NoContent();
+    }
+
+    [HttpPost("test-email")]
+    public async Task<IActionResult> TestEmail(CancellationToken cancellationToken)
+    {
+        var result = await emailTestService.Send(cancellationToken);
+        if (!result.IsConfigured) return StatusCode(StatusCodes.Status503ServiceUnavailable, result);
+        if (result.RateLimited) return StatusCode(StatusCodes.Status429TooManyRequests, result);
+        return result.Accepted
+            ? Ok(result)
+            : StatusCode(StatusCodes.Status502BadGateway, result);
     }
 }

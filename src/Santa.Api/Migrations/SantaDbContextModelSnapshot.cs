@@ -22,6 +22,35 @@ namespace Santa.Api.Migrations
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("Santa.Api.Domain.AnonymousChatMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("DrawAssignmentId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("SenderMemberId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("varchar(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SenderMemberId");
+
+                    b.HasIndex("DrawAssignmentId", "CreatedAtUtc");
+
+                    b.ToTable("AnonymousChatMessages");
+                });
+
             modelBuilder.Entity("Santa.Api.Domain.AppNotification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -260,6 +289,10 @@ namespace Santa.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("varchar(2048)");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime(6)");
 
@@ -313,6 +346,21 @@ namespace Santa.Api.Migrations
                     b.HasIndex("GroupMemberId");
 
                     b.ToTable("WishlistItems");
+                });
+
+            modelBuilder.Entity("Santa.Api.Domain.AnonymousChatMessage", b =>
+                {
+                    b.HasOne("Santa.Api.Domain.DrawAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("DrawAssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Santa.Api.Domain.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("SenderMemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Santa.Api.Domain.AppNotification", b =>

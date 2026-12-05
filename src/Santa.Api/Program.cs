@@ -7,15 +7,18 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
+builder.Services.AddMemoryCache();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton<SecretSantaDrawService>();
 builder.Services.AddScoped<SantaGroupService>();
+builder.Services.AddScoped<AnonymousChatService>();
 builder.Services.AddScoped<AppNotificationService>();
 builder.Services.AddScoped<AccountDeletionService>();
 builder.Services.AddScoped<EmailOutboxService>();
+builder.Services.AddScoped<EmailTestService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();

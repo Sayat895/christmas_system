@@ -142,13 +142,9 @@ public sealed class SantaScheduler(
                 $"Обмен в группе «{group.Name}» состоится {group.GiftExchangeDate:dd.MM.yyyy}. Пора подготовить подарок!",
                 $"exchange-reminder:{group.Id}",
                 cancellationToken);
+            group.ReminderSent = true;
             await santaDbContext.SaveChangesAsync(cancellationToken);
-
-            if (await notificationClient.NotifyExchangeReminder(group.Id, cancellationToken))
-            {
-                group.ReminderSent = true;
-                await santaDbContext.SaveChangesAsync(cancellationToken);
-            }
+            await notificationClient.NotifyExchangeReminder(group.Id, cancellationToken);
         }
     }
 }

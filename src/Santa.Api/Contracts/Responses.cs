@@ -57,6 +57,8 @@ public sealed record AppNotificationResponse(
     DateTime CreatedAtUtc,
     bool IsRead);
 
+public sealed record EmailTestResponse(bool IsConfigured, bool Accepted, bool RateLimited, string Message);
+
 public sealed record AccountDeletionImpactResponse(IReadOnlyList<AccountDeletionGroupResponse> Groups);
 
 public sealed record AccountDeletionGroupResponse(
