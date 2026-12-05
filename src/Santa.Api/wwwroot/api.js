@@ -109,12 +109,12 @@ export const api = {
   group: groupId => request(`/api/groups/${groupId}`),
   draw: groupId => request(`/api/groups/${groupId}/draw`, { method: 'POST' }),
   recipient: groupId => request(`/api/groups/${groupId}/recipient`),
-  chatPartners: groupId => request(`/api/groups/${groupId}/chat`),
-chatMessages: (groupId, assignmentId) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`),
-sendChatMessage: (groupId, assignmentId, text) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`, {
-  method: 'POST',
-  body: JSON.stringify({ text })
-}),
+chatConversations: groupId => request(`/api/groups/${groupId}/chat`),
+  chatMessages: (groupId, assignmentId) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`),
+  sendChatMessage: (groupId, assignmentId, text) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ text })
+  }),
   getWishlist: groupId => request(`/api/groups/${groupId}/wishlist`),
   wishlist: (groupId, wishlistRequest) => request(`/api/groups/${groupId}/wishlist`, {
     method: 'PUT',
