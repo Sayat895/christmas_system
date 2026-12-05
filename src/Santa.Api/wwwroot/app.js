@@ -661,8 +661,12 @@ async function openGroup(groupId) {
 
 function renderGroupHeader(group, summary) {
   const role = group.isOrganizer ? 'Организатор' : 'Участник';
+  const missingDrawMembers = Math.max(0, 3 - group.members.length);
   const drawButton = group.isOrganizer && summary.status === 'waiting'
-    ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>'
+    ? `<div class="draw-action">
+        <button class="button button-primary button-small" id="draw" ${missingDrawMembers ? 'disabled aria-describedby="draw-requirement"' : ''}>Провести жеребьёвку</button>
+        ${missingDrawMembers ? `<span class="draw-requirement" id="draw-requirement">Для жеребьёвки нужно 3 участника. Добавьте ещё ${missingDrawMembers}.</span>` : ''}
+      </div>`
     : '';
   const menuActions = [
     '<button class="button button-quiet button-small" data-copy-invite type="button">Копировать приглашение</button>',
