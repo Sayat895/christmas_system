@@ -578,10 +578,16 @@ async function loadHome() {
     console.error('Не удалось обновить счётчик уведомлений.', error);
     if (error.status !== 401) showError(new Error(`Уведомления не загрузились: ${error.message}`));
   });
-  try {
+try {
     groupSummaries = await api.groups();
+    const params = new URLSearchParams(location.search);
+    const inviteCode = params.get('invite');
+    const savedGroupId = params.get('group');
+    if (savedGroupId && !inviteCode && groupSummaries.some(group => group.id === savedGroupId)) {
+      await openGroup(savedGroupId);
+      return;
+    }
     renderHome();
-    const inviteCode = new URLSearchParams(location.search).get('invite');
     if (inviteCode) openJoin(inviteCode);
   } catch (error) {
     if (error.status === 401) {
@@ -674,8 +680,16 @@ async function openGroup(groupId) {
     const [details, latestGroups] = await Promise.all([api.group(groupId), api.groups()]);
     groupSummaries = latestGroups;
     activeGroup = { ...details, summary: latestGroups.find(group => group.id === groupId) };
+    const url = new URL(location.href);
+    url.searchParams.set('group', groupId);
+    url.searchParams.delete('invite');
+    history.replaceState(null, '', url);
     renderGroup();
-  } catch (error) { showError(error); await loadHome(); }
+  } catch (error) {
+    history.replaceState(null, '', '/');
+    showError(error);
+    await loadHome();
+  }
 }
 
 function renderGroupHeader(group, summary) {
@@ -1336,6 +1350,7 @@ document.querySelector('#profile-open').addEventListener('click', async event =>
 });
 document.querySelector('#logout').addEventListener('click', () => {
   saveConnection(connectionSettings().baseUrl, '');
+  history.replaceState(null, '', '/');
   renderAuth('Вы вышли из аккаунта.');
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => settingsDialog.close()));
