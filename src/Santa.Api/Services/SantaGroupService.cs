@@ -252,6 +252,91 @@ public sealed class SantaGroupService(
             recipient.Wishlist.Select(ToWishlistItemResponse).ToArray());
     }
 
+    public async Task<IReadOnlyList<ChatPartnerResponse>> ChatPartners(
+        Guid groupId,
+        CancellationToken cancellationToken)
+    {
+        var member = await GetCurrentMember(groupId, cancellationToken);
+        await EnsureDrawCompleted(groupId, cancellationToken);
+
+        var assignments = await santaDbContext.DrawAssignments
+            .Where(assignment => assignment.GroupId == groupId
+                && (assignment.GiverId == member.Id || assignment.RecipientId == member.Id))
+            .ToListAsync(cancellationToken);
+
+        var partners = new Dictionary<Guid, string>();
+        foreach (var assignment in assignments)
+        {
+            if (assignment.GiverId == member.Id)
+            {
+                partners.TryAdd(assignment.RecipientId, "Получатель");
+            }
+            else
+            {
+                partners.TryAdd(assignment.GiverId, "Мой Тайный Санта");
+            }
+        }
+
+        return partners
+            .Select(partner => new ChatPartnerResponse(partner.Key, partner.Value))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<ChatMessageResponse>> GetChatMessages(
+        Guid groupId,
+        Guid partnerMemberId,
+        CancellationToken cancellationToken)
+    {
+        var member = await GetCurrentMember(groupId, cancellationToken);
+        await EnsureChatPair(groupId, member.Id, partnerMemberId, cancellationToken);
+
+        var (memberId1, memberId2) = CanonicalPair(member.Id, partnerMemberId);
+        var messages = await santaDbContext.ChatMessages
+            .Where(message => message.GroupId == groupId
+                && message.MemberId1 == memberId1
+                && message.MemberId2 == memberId2)
+            .OrderBy(message => message.SentAtUtc)
+            .ToListAsync(cancellationToken);
+
+        return messages
+            .Select(message => new ChatMessageResponse(
+                message.Id,
+                message.SenderMemberId == member.Id,
+                message.Text,
+                message.SentAtUtc))
+            .ToArray();
+    }
+
+    public async Task SendChatMessage(
+        Guid groupId,
+        Guid partnerMemberId,
+        SendChatMessageRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null
+            || string.IsNullOrWhiteSpace(request.Text)
+            || request.Text.Trim().Length > 2000)
+        {
+            throw new ArgumentException("Сообщение должно содержать от 1 до 2000 символов.");
+        }
+
+        var member = await GetCurrentMember(groupId, cancellationToken);
+        var partner = await EnsureChatPair(groupId, member.Id, partnerMemberId, cancellationToken);
+        var (memberId1, memberId2) = CanonicalPair(member.Id, partnerMemberId);
+
+        santaDbContext.ChatMessages.Add(new ChatMessage
+        {
+            GroupId = groupId,
+            MemberId1 = memberId1,
+            MemberId2 = memberId2,
+            SenderMemberId = member.Id,
+            Text = request.Text.Trim(),
+            SentAtUtc = DateTime.UtcNow
+        });
+        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await notificationClient.NotifyChatMessage(groupId, partner.UserId, cancellationToken);
+    }
+
     public async Task<WishlistResponse> GetWishlist(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken, includeWishlist: true);
@@ -449,6 +534,36 @@ public sealed class SantaGroupService(
         {
             throw new InvalidOperationException("Статус подарка можно отметить после жеребьёвки.");
         }
+    }
+
+    private async Task<GroupMember> EnsureChatPair(
+        Guid groupId,
+        Guid memberId,
+        Guid partnerMemberId,
+        CancellationToken cancellationToken)
+    {
+        await EnsureDrawCompleted(groupId, cancellationToken);
+        var isAssignedPair = await santaDbContext.DrawAssignments.AnyAsync(
+            assignment => assignment.GroupId == groupId
+                && ((assignment.GiverId == memberId && assignment.RecipientId == partnerMemberId)
+                    || (assignment.GiverId == partnerMemberId && assignment.RecipientId == memberId)),
+            cancellationToken);
+        if (!isAssignedPair)
+        {
+            throw new ForbiddenAccessException("Чат доступен только для пары жеребьёвки.");
+        }
+
+        return await santaDbContext.GroupMembers.SingleAsync(
+            participant => participant.GroupId == groupId && participant.Id == partnerMemberId,
+            cancellationToken);
+    }
+
+    private static (Guid MemberId1, Guid MemberId2) CanonicalPair(Guid firstMemberId, Guid secondMemberId)
+    {
+        var comparison = firstMemberId.CompareTo(secondMemberId);
+        return comparison <= 0
+            ? (firstMemberId, secondMemberId)
+            : (secondMemberId, firstMemberId);
     }
 
     private static void EnsureExclusionParticipants(SantaGroup group, ExclusionRequest request)

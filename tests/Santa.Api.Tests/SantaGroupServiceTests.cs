@@ -58,6 +58,98 @@ public sealed class SantaGroupServiceTests
         Assert.False((await santaDbContext.SantaGroups.SingleAsync()).PairsRevealed);
     }
 
+    [Fact]
+    public async Task Chat_AllowsBothMembersOfAnAssignedPairToExchangeAnonymousMessages()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var santaDbContext = new SantaDbContext(options);
+        var group = new SantaGroup
+        {
+            OrganizerId = Guid.NewGuid(),
+            DrawnAt = DateTime.UtcNow
+        };
+        var giver = new GroupMember { GroupId = group.Id, UserId = Guid.NewGuid(), DisplayName = "Даритель" };
+        var recipient = new GroupMember { GroupId = group.Id, UserId = Guid.NewGuid(), DisplayName = "Получатель" };
+        group.Members.Add(giver);
+        group.Members.Add(recipient);
+        santaDbContext.SantaGroups.Add(group);
+        santaDbContext.DrawAssignments.Add(new DrawAssignment
+        {
+            GroupId = group.Id,
+            GiverId = giver.Id,
+            RecipientId = recipient.Id
+        });
+        await santaDbContext.SaveChangesAsync();
+
+        var giverService = new SantaGroupService(
+            santaDbContext,
+            new StubCurrentUserService(giver.UserId),
+            new SecretSantaDrawService(),
+            new StubNotificationClient());
+        await giverService.SendChatMessage(
+            group.Id,
+            recipient.Id,
+            new SendChatMessageRequest("Привет!"),
+            CancellationToken.None);
+
+        var recipientService = new SantaGroupService(
+            santaDbContext,
+            new StubCurrentUserService(recipient.UserId),
+            new SecretSantaDrawService(),
+            new StubNotificationClient());
+        var messages = await recipientService.GetChatMessages(
+            group.Id,
+            giver.Id,
+            CancellationToken.None);
+
+        var message = Assert.Single(messages);
+        Assert.False(message.IsMine);
+        Assert.Equal("Привет!", message.Text);
+    }
+
+    [Fact]
+    public async Task Chat_RejectsParticipantOutsideAssignedPair()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var santaDbContext = new SantaDbContext(options);
+        var group = new SantaGroup
+        {
+            OrganizerId = Guid.NewGuid(),
+            DrawnAt = DateTime.UtcNow
+        };
+        var giver = new GroupMember { GroupId = group.Id, UserId = Guid.NewGuid(), DisplayName = "Даритель" };
+        var recipient = new GroupMember { GroupId = group.Id, UserId = Guid.NewGuid(), DisplayName = "Получатель" };
+        var outsider = new GroupMember { GroupId = group.Id, UserId = Guid.NewGuid(), DisplayName = "Другой" };
+        group.Members.Add(giver);
+        group.Members.Add(recipient);
+        group.Members.Add(outsider);
+        santaDbContext.SantaGroups.Add(group);
+        santaDbContext.DrawAssignments.Add(new DrawAssignment
+        {
+            GroupId = group.Id,
+            GiverId = giver.Id,
+            RecipientId = recipient.Id
+        });
+        await santaDbContext.SaveChangesAsync();
+
+        var groupService = new SantaGroupService(
+            santaDbContext,
+            new StubCurrentUserService(giver.UserId),
+            new SecretSantaDrawService(),
+            new StubNotificationClient());
+
+        await Assert.ThrowsAsync<ForbiddenAccessException>(() =>
+            groupService.SendChatMessage(
+                group.Id,
+                outsider.Id,
+                new SendChatMessageRequest("Секрет"),
+                CancellationToken.None));
+    }
+
     private sealed class StubCurrentUserService(Guid? userId = null) : ICurrentUserService
     {
         public Guid UserId { get; } = userId ?? Guid.NewGuid();

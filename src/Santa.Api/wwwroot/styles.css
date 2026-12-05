@@ -107,6 +107,18 @@ input, textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; col
 input:focus, textarea:focus, select:focus { border-color: #689277; box-shadow: 0 0 0 3px rgba(48, 111, 78, .12); }form.stack { display: grid; gap: 13px; }
 .wishlist-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 38px; align-items: end; gap: 9px; padding: 12px; background: #f7f5ed; border-radius: 12px; }.wishlist-row .wide { grid-column: span 2; }.remove-item { min-height: 40px; color: var(--berry); background: white; border: 1px solid var(--line); border-radius: 10px; font-size: 19px; }.wishlist-row .remove-item { grid-column: 3; grid-row: 1; }
 .recipient-card { padding: 22px; background: linear-gradient(145deg, #fffdf7, #edf3e9); }.recipient-card h2 { margin: 12px 0 5px; color: var(--pine); font: 600 32px/1.1 "Cormorant Garamond", Georgia, serif; }.recipient-card p { color: var(--muted); font-size: 13px; line-height: 1.6; }.recipient-gift { font-size: 30px; }
+.anonymous-chat { margin-top: 4px; }
+.chat-partners { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chat-partner { padding: 7px 10px; color: var(--pine); background: var(--pine-soft); border: 1px solid transparent; border-radius: 999px; font-size: 11px; cursor: pointer; }
+.chat-partner.is-active { color: white; background: var(--pine); }
+.chat-messages { min-height: 110px; max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: rgba(255,255,255,.72); border: 1px solid var(--line); border-radius: 12px; }
+.chat-message { max-width: 82%; display: grid; gap: 3px; padding: 8px 10px; border-radius: 11px; font-size: 12px; line-height: 1.35; }
+.chat-message span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message time { color: var(--muted); font-size: 9px; }
+.chat-message-mine { align-self: flex-end; color: white; background: var(--pine); border-bottom-right-radius: 3px; }
+.chat-message-mine time { color: #dce8de; }
+.chat-message-theirs { align-self: flex-start; background: #eee8d8; border-bottom-left-radius: 3px; }
+.chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; margin-top: 9px; }
 .progress-track { height: 8px; overflow: hidden; margin: 11px 0 5px; background: #e9e8dd; border-radius: 99px; }.progress-fill { height: 100%; background: var(--pine); border-radius: inherit; transition: width .25s ease; }.progress-label { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; }
 .reveal-row { display: flex; justify-content: space-between; gap: 10px; padding: 11px 0; border-bottom: 1px solid #eeeae0; font-size: 13px; }.reveal-row:last-child { border: 0; }.notice { margin: 0 0 16px; padding: 13px 15px; color: #725b2d; background: #fbf5e4; border-color: #eee2c3; box-shadow: none; font-size: 12px; line-height: 1.55; }
 .loading-card { display: grid; justify-items: center; padding: 90px 20px; color: #d3ddd1; font-size: 13px; }.spinner { width: 24px; height: 24px; border: 2px solid rgba(255,255,255,.25); border-top-color: #e6c677; border-radius: 50%; animation: spin .8s linear infinite; }

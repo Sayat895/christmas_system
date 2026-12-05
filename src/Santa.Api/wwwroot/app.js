@@ -9,6 +9,7 @@ let toastTimer;
 let inviteQrObjectUrl = null;
 let inviteQrRequestId = 0;
 let inviteBaseUrl = location.origin;
+let chatPollTimer = null;
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const formatDate = value => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
@@ -385,6 +386,10 @@ async function loadHome() {
 }
 
 function renderHome() {
+  if (chatPollTimer) {
+    clearInterval(chatPollTimer);
+    chatPollTimer = null;
+  }
   releaseInviteQr();
   const groupCards = groupSummaries.map(groupSummary => {
     const [label, style] = statusLabel(groupSummary.status);
@@ -456,6 +461,10 @@ function openJoin(inviteCode = '') {
 }
 
 async function openGroup(groupId) {
+  if (chatPollTimer) {
+    clearInterval(chatPollTimer);
+    chatPollTimer = null;
+  }
   loading('Открываем вашу группу…');
   try {
     const [details, latestGroups] = await Promise.all([api.group(groupId), api.groups()]);
@@ -601,6 +610,16 @@ function renderRecipientCard(summary) {
     <span class="recipient-gift">🎁</span>
     <p class="eyebrow">Кому вы дарите</p>
     <div class="muted small-copy">${recipientMessage}</div>
+    <div id="chat-panel" class="anonymous-chat" hidden>
+      <div class="divider"></div>
+      <div class="panel-title"><h2>Анонимный чат</h2></div>
+      <div id="chat-partners" class="chat-partners"></div>
+      <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+      <form id="chat-form" class="chat-form">
+        <input name="text" maxlength="2000" autocomplete="off" placeholder="Напишите сообщение…" required>
+        <button class="button button-primary button-small" type="submit">Отправить</button>
+      </form>
+    </div>
   </div>`;
 }
 
@@ -967,8 +986,19 @@ async function loadRecipient() {
     const recipient = await api.recipient(activeGroup.id);
     panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" class="recipient-avatar">` : ''}
       ${recipient.doNotGift ? `<div class="wishlist-avoid"><span>Пожалуйста, не дарите</span><p>${escapeHtml(recipient.doNotGift)}</p></div>` : ''}
-      <div class="divider"></div><p class="eyebrow">Его пожелания</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Участник пока не добавил пожеланий.</span>'}</div>`;
+      <div class="divider"></div><p class="eyebrow">Его пожелания</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Участник пока не добавил пожеланий.</span>'}</div>
+      <div id="chat-panel" class="anonymous-chat">
+        <div class="divider"></div>
+        <div class="panel-title"><h2>Анонимный чат</h2></div>
+        <div id="chat-partners" class="chat-partners"></div>
+        <div id="chat-messages" class="chat-messages" aria-live="polite">Загружаем сообщения…</div>
+        <form id="chat-form" class="chat-form">
+          <input name="text" maxlength="2000" autocomplete="off" placeholder="Напишите сообщение…" required>
+          <button class="button button-primary button-small" type="submit">Отправить</button>
+        </form>
+      </div>`;
   } catch (error) { panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><p class="muted small-copy">${escapeHtml(error.message)}</p>`; }
+  loadChat();
 }
 
 async function loadProgress() {
@@ -987,6 +1017,80 @@ async function loadReveal() {
     const revealedPairs = await api.reveal(activeGroup.id);
     panel.innerHTML = revealedPairs.length ? revealedPairs.map(revealedPair => `<div class="reveal-row"><span>${escapeHtml(revealedPair.giver)}</span><span>→</span><strong>${escapeHtml(revealedPair.recipient)}</strong></div>`).join('') : 'Пары появятся после жеребьёвки.';
   } catch (error) { panel.textContent = error.message; }
+}
+
+async function loadChat() {
+  if (activeGroup.summary?.status === 'waiting') return;
+  const panel = app.querySelector('#chat-panel');
+  if (!panel) return;
+  panel.hidden = false;
+
+  const partnersPanel = app.querySelector('#chat-partners');
+  const messagesPanel = app.querySelector('#chat-messages');
+  const form = app.querySelector('#chat-form');
+  let activePartnerId = null;
+
+  const loadMessages = async () => {
+    if (!activePartnerId) return;
+    try {
+      const messages = await api.chatMessages(activeGroup.id, activePartnerId);
+      messagesPanel.innerHTML = messages.length
+        ? messages.map(message => {
+            const time = new Date(message.sentAtUtc).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+            return `<div class="chat-message ${message.isMine ? 'chat-message-mine' : 'chat-message-theirs'}"><span>${escapeHtml(message.text)}</span><time>${time}</time></div>`;
+          }).join('')
+        : '<p class="muted small-copy">Сообщений пока нет. Напишите первое.</p>';
+      messagesPanel.scrollTop = messagesPanel.scrollHeight;
+    } catch (error) {
+      messagesPanel.textContent = error.message;
+    }
+  };
+
+  try {
+    const partners = await api.chatPartners(activeGroup.id);
+    if (!partners.length) {
+      partnersPanel.innerHTML = '<p class="muted small-copy">Пара для чата не найдена.</p>';
+      form.hidden = true;
+      return;
+    }
+
+    activePartnerId = partners[0].memberId;
+    partnersPanel.innerHTML = partners.map(partner => `
+      <button type="button" class="chat-partner ${partner.memberId === activePartnerId ? 'is-active' : ''}" data-partner-id="${partner.memberId}">
+        ${escapeHtml(partner.role)}
+      </button>`).join('');
+
+    partnersPanel.querySelectorAll('[data-partner-id]').forEach(button => {
+      button.addEventListener('click', () => {
+        activePartnerId = button.dataset.partnerId;
+        partnersPanel.querySelectorAll('[data-partner-id]').forEach(item => item.classList.toggle('is-active', item === button));
+        loadMessages();
+      });
+    });
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = form.elements.text;
+      const text = input.value.trim();
+      if (!text || !activePartnerId) return;
+      try {
+        await runButtonAction(form.querySelector('button[type="submit"]'), async () => {
+          await api.sendChatMessage(activeGroup.id, activePartnerId, text);
+          input.value = '';
+          await loadMessages();
+        });
+      } catch (error) {
+        showError(error);
+      }
+    });
+
+    await loadMessages();
+    if (chatPollTimer) clearInterval(chatPollTimer);
+    chatPollTimer = setInterval(loadMessages, 5000);
+  } catch (error) {
+    partnersPanel.textContent = error.message;
+    form.hidden = true;
+  }
 }
 
 document.querySelector('#settings-open').addEventListener('click', () => {

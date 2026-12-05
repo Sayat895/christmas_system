@@ -55,6 +55,17 @@ public sealed class DrawAssignment
     public Guid RecipientId { get; set; }
 }
 
+public sealed class ChatMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupId { get; set; }
+    public Guid MemberId1 { get; set; }
+    public Guid MemberId2 { get; set; }
+    public Guid SenderMemberId { get; set; }
+    public string Text { get; set; } = "";
+    public DateTime SentAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class UserAccount
 {
     public Guid Id { get; set; } = Guid.NewGuid();
