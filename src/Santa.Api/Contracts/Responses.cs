@@ -51,3 +51,25 @@ public sealed record RevealedPairResponse(string Giver, string Recipient);
 public sealed record ChatPartnerResponse(Guid MemberId, string Role);
 
 public sealed record ChatMessageResponse(Guid Id, bool IsMine, string Text, DateTime SentAtUtc);
+public sealed record AppNotificationResponse(
+    Guid Id,
+    string GroupName,
+    string Type,
+    string Title,
+    string Message,
+    DateTime CreatedAtUtc,
+    bool IsRead);
+
+public sealed record EmailTestResponse(bool IsConfigured, bool Accepted, bool RateLimited, string Message);
+
+public sealed record AccountDeletionImpactResponse(IReadOnlyList<AccountDeletionGroupResponse> Groups);
+
+public sealed record AccountDeletionGroupResponse(
+    Guid Id,
+    string Name,
+    DateTime GiftExchangeDate,
+    bool WillBePreserved,
+    bool IsOrganizer,
+    IReadOnlyList<OrganizerCandidateResponse> EligibleSuccessors);
+
+public sealed record OrganizerCandidateResponse(Guid UserId, string DisplayName);

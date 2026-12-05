@@ -55,7 +55,7 @@ export async function request(path, options = {}) {
       throw new Error(`${errorMessage} Запрос: ${requestMethod} ${path}.`);
     }
 
-    throw new Error(problem?.detail || validationMessage || problem?.title || `Ошибка сервера (${response.status}).`);
+    throw new Error(problem?.detail || validationMessage || problem?.message || problem?.title || `Ошибка сервера (${response.status}).`);
   }
   if (response.status === 204) return null;
   if (responseType === 'blob') return response.blob();
@@ -72,6 +72,21 @@ export const api = {
     body: JSON.stringify(loginRequest)
   }),
   me: () => request('/api/auth/me'),
+  updateProfile: profile => request('/api/auth/me', {
+    method: 'PUT',
+    body: JSON.stringify(profile)
+  }),
+  accountDeletionImpact: () => request('/api/auth/me/deletion-impact'),
+  deleteAccount: requestBody => request('/api/auth/me', {
+    method: 'DELETE',
+    body: JSON.stringify(requestBody)
+  }),
+  notifications: () => request('/api/notifications'),
+  unreadNotificationCount: () => request('/api/notifications/unread-count'),
+  sendTestEmail: () => request('/api/notifications/test-email', { method: 'POST' }),
+  markNotificationRead: notificationId => request(`/api/notifications/${notificationId}/read`, {
+    method: 'PUT'
+  }),
   groups: () => request('/api/groups'),
   inviteQr: (groupId, url) => request(
     `/api/groups/${groupId}/invite-qr?url=${encodeURIComponent(url)}`,

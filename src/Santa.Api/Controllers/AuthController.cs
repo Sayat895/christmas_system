@@ -9,6 +9,7 @@ namespace Santa.Api.Controllers;
 [Route("api/auth")]
 public sealed class AuthController(
     AuthService authService,
+    AccountDeletionService accountDeletionService,
     ICurrentUserService currentUserService) : ControllerBase
 {
     [AllowAnonymous]
@@ -25,4 +26,24 @@ public sealed class AuthController(
     [HttpGet("me")]
     public Task<UserProfileResponse> Me(CancellationToken cancellationToken) =>
         authService.GetProfile(currentUserService.UserId, cancellationToken);
+
+    [Authorize]
+    [HttpPut("me")]
+    public Task<UserProfileResponse> UpdateMe(UpdateProfileRequest request, CancellationToken cancellationToken) =>
+        authService.UpdateProfile(currentUserService.UserId, request, cancellationToken);
+
+    [Authorize]
+    [HttpGet("me/deletion-impact")]
+    public Task<AccountDeletionImpactResponse> DeletionImpact(CancellationToken cancellationToken) =>
+        accountDeletionService.GetImpact(cancellationToken);
+
+    [Authorize]
+    [HttpDelete("me")]
+    public async Task<IActionResult> DeleteMe(
+        AccountDeletionRequest request,
+        CancellationToken cancellationToken)
+    {
+        await accountDeletionService.Delete(request, cancellationToken);
+        return NoContent();
+    }
 }

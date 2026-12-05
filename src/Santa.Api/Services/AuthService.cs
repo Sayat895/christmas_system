@@ -69,7 +69,7 @@ public sealed class AuthService(
     {
         var user = await dbContext.UserAccounts
             .Where(account => account.Id == userId)
-            .Select(account => new UserProfileResponse(account.Id, account.Email, account.DisplayName))
+            .Select(account => new UserProfileResponse(account.Id, account.Email, account.DisplayName, account.AvatarUrl))
             .SingleOrDefaultAsync(cancellationToken);
 
         return user ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
@@ -102,6 +102,46 @@ public sealed class AuthService(
                 && label[0] != '-'
                 && label[^1] != '-');
     }
+
+    public async Task<UserProfileResponse> UpdateProfile(
+        Guid userId,
+        UpdateProfileRequest request,
+        CancellationToken cancellationToken)
+    {
+        var displayName = request.DisplayName?.Trim();
+        if (string.IsNullOrWhiteSpace(displayName) || displayName.Length is < 2 or > 80)
+        {
+            throw new ArgumentException("Укажите имя длиной от 2 до 80 символов.");
+        }
+
+        var avatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
+        if (avatarUrl is not null
+            && (avatarUrl.Length > 2048
+                || !Uri.TryCreate(avatarUrl, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+        {
+            throw new ArgumentException("Укажите корректный HTTP- или HTTPS-адрес аватара.");
+        }
+
+        var account = await dbContext.UserAccounts.SingleOrDefaultAsync(
+            user => user.Id == userId,
+            cancellationToken)
+            ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
+
+        account.DisplayName = displayName;
+        account.AvatarUrl = avatarUrl;
+        var groupMembers = await dbContext.GroupMembers
+            .Where(member => member.UserId == userId)
+            .ToListAsync(cancellationToken);
+        foreach (var member in groupMembers)
+        {
+            member.DisplayName = displayName;
+            member.AvatarUrl = avatarUrl;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return new UserProfileResponse(account.Id, account.Email, account.DisplayName, account.AvatarUrl);
+    }
 }
 
 public sealed class JwtTokenService(
@@ -128,6 +168,6 @@ public sealed class JwtTokenService(
         return new AuthResponse(
             new JwtSecurityTokenHandler().WriteToken(token),
             expiresAtUtc,
-            new UserProfileResponse(user.Id, user.Email, user.DisplayName));
+            new UserProfileResponse(user.Id, user.Email, user.DisplayName, user.AvatarUrl));
     }
 }

@@ -83,28 +83,6 @@ public sealed class SantaGroupsController(SantaGroupService santaGroupService) :
     public Task<RecipientResponse> Recipient(Guid groupId, CancellationToken cancellationToken) =>
         santaGroupService.Recipient(groupId, cancellationToken);
 
-    [HttpGet("{groupId:guid}/chat")]
-    public Task<IReadOnlyList<ChatPartnerResponse>> ChatPartners(Guid groupId, CancellationToken cancellationToken) =>
-        santaGroupService.ChatPartners(groupId, cancellationToken);
-
-    [HttpGet("{groupId:guid}/chat/{partnerMemberId:guid}")]
-    public Task<IReadOnlyList<ChatMessageResponse>> ChatMessages(
-        Guid groupId,
-        Guid partnerMemberId,
-        CancellationToken cancellationToken) =>
-        santaGroupService.GetChatMessages(groupId, partnerMemberId, cancellationToken);
-
-    [HttpPost("{groupId:guid}/chat/{partnerMemberId:guid}")]
-    public async Task<IActionResult> SendChatMessage(
-        Guid groupId,
-        Guid partnerMemberId,
-        SendChatMessageRequest request,
-        CancellationToken cancellationToken)
-    {
-        await santaGroupService.SendChatMessage(groupId, partnerMemberId, request, cancellationToken);
-        return NoContent();
-    }
-
     [HttpGet("{groupId:guid}/wishlist")]
     public Task<WishlistResponse> GetWishlist(Guid groupId, CancellationToken cancellationToken) =>
         santaGroupService.GetWishlist(groupId, cancellationToken);

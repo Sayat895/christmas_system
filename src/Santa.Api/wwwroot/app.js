@@ -3,13 +3,15 @@ import { api, connectionSettings, saveConnection } from './api.js';
 const app = document.querySelector('#app');
 const settingsDialog = document.querySelector('#settings-dialog');
 const toastElement = document.querySelector('#toast');
+const INVITE_BASE_URL_KEY = 'santa.inviteBaseUrl';
 let groupSummaries = [];
 let activeGroup = null;
+let activeChatConversation = null;
+let chatConversations = [];
 let toastTimer;
 let inviteQrObjectUrl = null;
 let inviteQrRequestId = 0;
 let inviteBaseUrl = location.origin;
-let chatPollTimer = null;
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const formatDate = value => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
@@ -31,6 +33,7 @@ const dateKey = date => [
   String(date.getUTCMonth() + 1).padStart(2, '0'),
   String(date.getUTCDate()).padStart(2, '0')
 ].join('-');
+const isLoopbackHost = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 const safeHttpUrl = value => {
   try {
     const url = new URL(value);
@@ -39,6 +42,15 @@ const safeHttpUrl = value => {
     return '';
   }
 };
+const savedInviteBaseUrl = safeHttpUrl(localStorage.getItem(INVITE_BASE_URL_KEY) || '');
+if (savedInviteBaseUrl) {
+  const savedHost = new URL(savedInviteBaseUrl).hostname;
+  if (isLoopbackHost(savedHost) && !isLoopbackHost(location.hostname)) {
+    localStorage.removeItem(INVITE_BASE_URL_KEY);
+  } else {
+    inviteBaseUrl = new URL(savedInviteBaseUrl).origin;
+  }
+}
 let openDatePicker = null;
 
 function renderDatePicker(name, value = '', minDate = '') {
@@ -248,31 +260,208 @@ function statusLabel(status) {
 }
 
 function setSignedIn(isSignedIn) {
+  document.querySelector('#notifications-open').hidden = !isSignedIn;
   document.querySelector('#profile-open').hidden = !isSignedIn;
   document.querySelector('#logout').hidden = !isSignedIn;
 }
 
-function openProfile(profile) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'dialog profile-dialog';
-  dialog.innerHTML = `<section class="dialog-card">
-    <div class="dialog-heading">
-      <div class="profile-heading">
-        <span class="profile-avatar" aria-hidden="true">${escapeHtml(initials(profile.displayName))}</span>
-        <div><p class="eyebrow">Ваш аккаунт</p><h2>Профиль</h2></div>
+async function refreshNotificationCount() {
+  if (!connectionSettings().token) return;
+  const count = await api.unreadNotificationCount();
+  const countElement = document.querySelector('#notification-count');
+  countElement.textContent = count > 99 ? '99+' : String(count);
+  countElement.hidden = count === 0;
+  document.querySelector('#notifications-open').setAttribute(
+    'aria-label',
+    count ? `Уведомления, непрочитанных: ${count}` : 'Уведомления'
+  );
+}
+
+function renderNotificationList(dialog, notifications) {
+  const list = dialog.querySelector('#notification-list');
+  if (!notifications.length) {
+    list.innerHTML = '<div class="notification-empty"><span aria-hidden="true">✦</span><h3>Пока всё спокойно</h3><p>Здесь появятся новости о ваших группах.</p></div>';
+    return;
+  }
+
+  list.innerHTML = notifications.map(notification => `
+    <article class="notification-card ${notification.isRead ? '' : 'notification-unread'}">
+      <div class="notification-card-heading">
+        <div><p class="eyebrow">${escapeHtml(notification.groupName)}</p><h3>${escapeHtml(notification.title)}</h3></div>
+        ${notification.isRead ? '' : '<span class="notification-dot" aria-label="Новое"></span>'}
       </div>
-      <button class="icon-button" type="button" data-close aria-label="Закрыть">×</button>
-    </div>
-    <dl class="profile-details">
-      <div><dt>Имя</dt><dd>${escapeHtml(profile.displayName)}</dd></div>
-      <div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div>
-    </dl>
-    <p class="muted small-copy">Профиль виден только вам. Участники группы видят ваше имя.</p>
+      <p>${escapeHtml(notification.message)}</p>
+      <div class="notification-card-footer">
+        <time datetime="${escapeHtml(notification.createdAtUtc)}">${escapeHtml(formatDate(notification.createdAtUtc))}</time>
+        ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
+      </div>
+    </article>`).join('');
+}
+
+async function openNotifications() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog notification-dialog';
+  dialog.innerHTML = `<section class="dialog-card">
+    <div class="dialog-heading"><div><p class="eyebrow">Ваши группы</p><h2>Уведомления</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <div class="email-test-row"><p class="muted small-copy">Письмо отправится на email вашего аккаунта.</p><button class="button button-quiet button-small" id="email-test" type="button">Отправить тестовое письмо</button></div>
+    <p id="email-test-status" class="small-copy" role="status" aria-live="polite"></p>
+    <div id="notification-list" class="notification-list"><p class="muted small-copy">Загружаем уведомления…</p></div>
   </section>`;
   document.body.append(dialog);
   dialog.showModal();
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#email-test').addEventListener('click', async event => {
+    const status = dialog.querySelector('#email-test-status');
+    status.textContent = '';
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        const result = await api.sendTestEmail();
+        status.textContent = `${result.message} Проверьте входящие и папку «Спам».`;
+      });
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+  dialog.querySelector('#notification-list').addEventListener('click', async event => {
+    const button = event.target.closest('[data-mark-notification]');
+    if (!button) return;
+
+    try {
+      await runButtonAction(button, async () => {
+        await api.markNotificationRead(button.dataset.markNotification);
+        renderNotificationList(dialog, await api.notifications());
+        await refreshNotificationCount();
+      });
+    } catch (error) {
+      showError(error);
+    }
+  });
+
+  try {
+    renderNotificationList(dialog, await api.notifications());
+    await refreshNotificationCount();
+  } catch (error) {
+    dialog.querySelector('#notification-list').innerHTML = `<p class="notification-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function openProfile(profile) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog profile-dialog';
+  const avatarUrl = safeHttpUrl(profile.avatarUrl || '');
+  dialog.innerHTML = `<section class="dialog-card">
+    <div class="dialog-heading">
+      <div class="profile-heading">
+        <span class="profile-avatar" id="profile-avatar-preview" aria-hidden="true">${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="">` : escapeHtml(initials(profile.displayName))}</span>
+        <div><p class="eyebrow">Ваш аккаунт</p><h2>Профиль</h2></div>
+      </div>
+      <button class="icon-button" type="button" data-close aria-label="Закрыть">×</button>
+    </div>
+    <form id="profile-form" class="stack">
+      <label>Имя<input name="displayName" required minlength="2" maxlength="80" value="${escapeHtml(profile.displayName)}"></label>
+      <label>Ссылка на аватар<input name="avatarUrl" type="url" maxlength="2048" placeholder="https://example.com/avatar.jpg" value="${escapeHtml(profile.avatarUrl || '')}"></label>
+      <p class="notification-error" id="profile-error" role="alert"></p>
+      <button class="button button-primary" type="submit">Сохранить профиль</button>
+    </form>
+    <dl class="profile-details"><div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div></dl>
+    <p class="muted small-copy">Профиль виден только вам. Участники группы видят ваше имя.</p>
+    <div class="profile-actions">
+      <button class="button button-danger button-small" id="account-delete-open" type="button">Удалить аккаунт</button>
+    </div>
+  </section>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  const profileForm = dialog.querySelector('#profile-form');
+  const updateAvatarPreview = () => {
+    const preview = dialog.querySelector('#profile-avatar-preview');
+    const imageUrl = safeHttpUrl(profileForm.elements.avatarUrl.value.trim());
+    preview.innerHTML = imageUrl
+      ? `<img src="${escapeHtml(imageUrl)}" alt="">`
+      : escapeHtml(initials(profileForm.elements.displayName.value));
+  };
+  profileForm.elements.avatarUrl.addEventListener('input', updateAvatarPreview);
+  profileForm.elements.displayName.addEventListener('input', updateAvatarPreview);
+  profileForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submitButton = profileForm.querySelector('button[type="submit"]');
+    try {
+      await runButtonAction(submitButton, async () => {
+        await api.updateProfile({
+          displayName: profileForm.elements.displayName.value.trim(),
+          avatarUrl: profileForm.elements.avatarUrl.value.trim() || null
+        });
+        const groupId = activeGroup?.id;
+        dialog.close();
+        if (groupId) await openGroup(groupId);
+        else await loadHome();
+        toast('Профиль обновлён.');
+      });
+    } catch (error) {
+      dialog.querySelector('#profile-error').textContent = error.message;
+    }
+  });
+  dialog.querySelector('#account-delete-open').addEventListener('click', async event => {
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        dialog.close();
+        await openAccountDeletionDialog();
+      });
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+async function openAccountDeletionDialog() {
+  const impact = await api.accountDeletionImpact();
+  const preservedGroups = impact.groups.filter(group => group.willBePreserved);
+  const removedGroups = impact.groups.filter(group => group.isOrganizer && !group.willBePreserved);
+  const missingSuccessors = preservedGroups.filter(group => group.eligibleSuccessors.length === 0);
+  const transferFields = preservedGroups.map(group => `
+    <label>${escapeHtml(group.name)} · обмен ${escapeHtml(formatDate(group.giftExchangeDate))}
+      <select name="successor" data-transfer-group="${escapeHtml(group.id)}" required>
+        <option value="">Выберите нового организатора</option>
+        ${group.eligibleSuccessors.map(candidate => `<option value="${escapeHtml(candidate.userId)}">${escapeHtml(candidate.displayName)}</option>`).join('')}
+      </select>
+    </label>`).join('');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog account-delete-dialog';
+  dialog.innerHTML = `<form class="dialog-card" id="account-delete-form">
+    <div class="dialog-heading"><div><p class="eyebrow">Подтвердите действие</p><h2>Удалить аккаунт?</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <p class="muted small-copy">Это действие нельзя отменить. ${impact.groups.length ? 'Участники ваших групп получат уведомление.' : 'Вы не состоите в группах.'}</p>
+    ${preservedGroups.length ? `<div class="account-delete-section"><h3>Эти группы сохранятся</h3><p class="muted small-copy">До обмена меньше недели. Выберите нового организатора для каждой группы. Если жеребьёвка уже состоялась, запись о вас останется обезличенной, чтобы не менять пары.</p>${transferFields}</div>` : ''}
+    ${removedGroups.length ? `<div class="account-delete-section"><h3>Эти группы будут удалены</h3><ul>${removedGroups.map(group => `<li>${escapeHtml(group.name)} · обмен ${escapeHtml(formatDate(group.giftExchangeDate))}</li>`).join('')}</ul></div>` : ''}
+    ${missingSuccessors.length ? '<p class="notification-error">В одной из сохраняемых групп пока нет другого участника. Добавьте участника и повторите удаление.</p>' : ''}
+    <p class="notification-error" id="account-delete-error" role="alert"></p>
+    <div class="button-row"><button class="button button-quiet" type="button" data-close>Отмена</button><button class="button button-danger" type="submit" ${missingSuccessors.length ? 'disabled' : ''}>Удалить аккаунт</button></div>
+  </form>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const organizerTransfers = [...dialog.querySelectorAll('[data-transfer-group]')].map(select => ({
+      groupId: select.dataset.transferGroup,
+      newOrganizerUserId: select.value
+    }));
+
+    try {
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        await api.deleteAccount({ organizerTransfers });
+        saveConnection(connectionSettings().baseUrl, '');
+        dialog.close();
+        renderAuth();
+        toast('Аккаунт удалён. Участники групп получат уведомления.');
+      });
+    } catch (error) {
+      dialog.querySelector('#account-delete-error').textContent = error.message;
+    }
+  });
 }
 
 function renderAuth(message = '') {
@@ -385,6 +574,10 @@ async function loadHome() {
   }
   setSignedIn(true);
   loading('Загружаем ваши группы…');
+  refreshNotificationCount().catch(error => {
+    console.error('Не удалось обновить счётчик уведомлений.', error);
+    if (error.status !== 401) showError(new Error(`Уведомления не загрузились: ${error.message}`));
+  });
   try {
     groupSummaries = await api.groups();
     renderHome();
@@ -405,10 +598,6 @@ async function loadHome() {
 }
 
 function renderHome() {
-  if (chatPollTimer) {
-    clearInterval(chatPollTimer);
-    chatPollTimer = null;
-  }
   releaseInviteQr();
   const groupCards = groupSummaries.map(groupSummary => {
     const [label, style] = statusLabel(groupSummary.status);
@@ -480,10 +669,6 @@ function openJoin(inviteCode = '') {
 }
 
 async function openGroup(groupId) {
-  if (chatPollTimer) {
-    clearInterval(chatPollTimer);
-    chatPollTimer = null;
-  }
   loading('Открываем вашу группу…');
   try {
     const [details, latestGroups] = await Promise.all([api.group(groupId), api.groups()]);
@@ -495,8 +680,12 @@ async function openGroup(groupId) {
 
 function renderGroupHeader(group, summary) {
   const role = group.isOrganizer ? 'Организатор' : 'Участник';
+  const missingDrawMembers = Math.max(0, 3 - group.members.length);
   const drawButton = group.isOrganizer && summary.status === 'waiting'
-    ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>'
+    ? `<div class="draw-action">
+        <button class="button button-primary button-small" id="draw" ${missingDrawMembers ? 'disabled aria-describedby="draw-requirement"' : ''}>Провести жеребьёвку</button>
+        ${missingDrawMembers ? `<span class="draw-requirement" id="draw-requirement">Для жеребьёвки нужно 3 участника. Добавьте ещё ${missingDrawMembers}.</span>` : ''}
+      </div>`
     : '';
   const menuActions = [
     '<button class="button button-quiet button-small" data-copy-invite type="button">Копировать приглашение</button>',
@@ -528,12 +717,14 @@ function renderGroupHeader(group, summary) {
 
 function renderMemberPanel(group, members, memberOptions) {
   const canEditExclusions = group.isOrganizer && group.summary?.status === 'waiting';
-  const memberRows = members.map(groupMember => `
-    <div class="member">
-      <span class="avatar">${escapeHtml(initials(groupMember.displayName))}</span>
+  const memberRows = members.map(groupMember => {
+    const avatarUrl = safeHttpUrl(groupMember.avatarUrl || '');
+    return `<div class="member">
+      <span class="avatar">${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" loading="lazy">` : escapeHtml(initials(groupMember.displayName))}</span>
       <span>${escapeHtml(groupMember.displayName)}</span>
       ${groupMember.isOrganizer ? '<span class="member-meta">организатор</span>' : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 
   const exclusionRows = (group.exclusions || []).map(exclusion => `
     <div class="exclusion-row">
@@ -629,16 +820,6 @@ function renderRecipientCard(summary) {
     <span class="recipient-gift">🎁</span>
     <p class="eyebrow">Кому вы дарите</p>
     <div class="muted small-copy">${recipientMessage}</div>
-    <div id="chat-panel" class="anonymous-chat" hidden>
-      <div class="divider"></div>
-      <div class="panel-title"><h2>Анонимный чат</h2></div>
-      <div id="chat-partners" class="chat-partners"></div>
-      <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
-      <form id="chat-form" class="chat-form">
-        <input name="text" maxlength="2000" autocomplete="off" placeholder="Напишите сообщение…" required>
-        <button class="button button-primary button-small" type="submit">Отправить</button>
-      </form>
-    </div>
   </div>`;
 }
 
@@ -655,10 +836,29 @@ function renderGiftStatusPanel(summary) {
   </section>`;
 }
 
+function renderChatPanel(summary) {
+  if (summary.status === 'waiting') return '';
+
+  return `<section class="panel" id="chat-panel">
+    <div class="panel-title"><div><h2>Анонимный чат</h2><p class="section-subtitle">Пишите своему Тайному Санте или получателю, не раскрывая имя.</p></div></div>
+    <div id="chat-conversations" class="chat-conversation-list" aria-live="polite">Загружаем переписки…</div>
+    <section id="chat-thread" class="chat-thread" hidden>
+      <div class="panel-title"><h3 id="chat-title"></h3><button class="button button-quiet button-small" id="chat-refresh" type="button">Обновить</button></div>
+      <div id="chat-messages" class="chat-message-list" role="log" aria-live="polite"></div>
+      <form id="chat-form" class="chat-form">
+        <label class="visually-hidden" for="chat-message-input">Сообщение</label>
+        <textarea id="chat-message-input" name="text" maxlength="2000" rows="2" required placeholder="Напишите сообщение"></textarea>
+        <button class="button button-primary" type="submit">Отправить</button>
+      </form>
+      <p class="notification-error" id="chat-error" role="alert"></p>
+    </section>
+  </section>`;
+}
+
 function renderInviteCodePanel(group) {
   if (!group.isOrganizer) return '';
 
-  const localhostQrHint = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  const localhostQrHint = isLoopbackHost(location.hostname)
     ? '<p class="invite-help">Адрес localhost открывается только на этом компьютере. Чтобы пригласить с телефона, укажите IPv4-адрес компьютера (узнать его можно командой <code>ipconfig</code>); оба устройства должны быть в одной сети. Если ссылка не открывается, проверьте, разрешён ли доступ через брандмауэр Windows к порту 5019.</p>'
     : '';
 
@@ -734,6 +934,7 @@ function renderGroup() {
         ${renderMemberPanel(group, members, memberOptions)}
         ${renderGroupSettingsPanel(group, summary)}
         ${renderWishlistPanel()}
+        ${renderChatPanel(summary)}
         ${renderProgressPanel(group)}
         ${renderRevealPanel(group)}
       </div>
@@ -781,6 +982,7 @@ function renderGroup() {
         }
 
         inviteBaseUrl = new URL(inviteLink).origin;
+        localStorage.setItem(INVITE_BASE_URL_KEY, inviteBaseUrl);
         inviteBaseInput.value = inviteBaseUrl;
         inviteLinkPreview.href = inviteLink;
         inviteLinkPreview.textContent = inviteLink;
@@ -892,6 +1094,7 @@ function renderGroup() {
     } catch (error) { showError(error); }
   });
   setupWishlist();
+  setupChat(group);
   app.querySelector('#purchased')?.addEventListener('click', event => updateGiftStatus(
     event.currentTarget,
     () => api.purchased(group.id),
@@ -916,6 +1119,97 @@ function renderGroup() {
   loadRecipient();
   if (group.isOrganizer) loadProgress();
   loadReveal();
+}
+
+async function setupChat(group) {
+  const conversationsList = app.querySelector('#chat-conversations');
+  if (!conversationsList) return;
+
+  activeChatConversation = null;
+  chatConversations = [];
+  conversationsList.addEventListener('click', async event => {
+    const button = event.target.closest('[data-chat-assignment]');
+    if (!button) return;
+    const conversation = chatConversations.find(item => item.assignmentId === button.dataset.chatAssignment);
+    if (!conversation) return;
+
+    try {
+      await runButtonAction(button, () => openChatConversation(group, conversation));
+    } catch (error) {
+      showError(error);
+    }
+  });
+  app.querySelector('#chat-refresh').addEventListener('click', async event => {
+    if (!activeChatConversation) return;
+    try {
+      await runButtonAction(event.currentTarget, () => openChatConversation(group, activeChatConversation));
+    } catch (error) {
+      showError(error);
+    }
+  });
+  app.querySelector('#chat-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!activeChatConversation) return;
+    const form = event.currentTarget;
+    const messageInput = form.elements.text;
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton.disabled) return;
+
+    try {
+      await runButtonAction(submitButton, async () => {
+        await api.sendChatMessage(group.id, activeChatConversation.assignmentId, messageInput.value);
+        messageInput.value = '';
+        await openChatConversation(group, activeChatConversation);
+        await loadChatConversations(group);
+      });
+    } catch (error) {
+      app.querySelector('#chat-error').textContent = error.message;
+    }
+  });
+  const messageInput = app.querySelector('#chat-message-input');
+  messageInput.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || !messageInput.value.trim()) return;
+    event.preventDefault();
+    app.querySelector('#chat-form').requestSubmit();
+  });
+  await loadChatConversations(group);
+}
+
+async function loadChatConversations(group) {
+  const list = app.querySelector('#chat-conversations');
+  if (!list) return;
+  try {
+    chatConversations = await api.chatConversations(group.id);
+    if (activeGroup?.id !== group.id || !list.isConnected) return;
+    list.innerHTML = chatConversations.length
+      ? chatConversations.map(conversation => `
+        <button class="chat-conversation" type="button" data-chat-assignment="${escapeHtml(conversation.assignmentId)}">
+          <span class="chat-conversation-copy"><strong>${escapeHtml(conversation.title)}</strong><span>${escapeHtml(conversation.lastMessage || 'Переписка пока пустая')}</span></span>
+          <span aria-hidden="true">›</span>
+        </button>`).join('')
+      : '<p class="chat-empty muted small-copy">Нет активных переписок в этой группе.</p>';
+  } catch (error) {
+    if (list.isConnected) list.innerHTML = `<p class="notification-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function openChatConversation(group, conversation) {
+  const messages = await api.chatMessages(group.id, conversation.assignmentId);
+  if (activeGroup?.id !== group.id) return;
+  activeChatConversation = conversation;
+  const thread = app.querySelector('#chat-thread');
+  app.querySelector('#chat-title').textContent = conversation.title;
+  app.querySelector('#chat-error').textContent = '';
+  app.querySelector('#chat-messages').innerHTML = messages.length
+    ? messages.map(message => `
+      <article class="chat-message ${message.isMine ? 'chat-message-mine' : 'chat-message-other'}">
+        <p class="chat-message-author">${message.isMine ? 'Вы' : conversation.isGiver ? 'Получатель' : 'Тайный Санта'}</p>
+        <p>${escapeHtml(message.text)}</p>
+        <time datetime="${escapeHtml(message.createdAtUtc)}">${escapeHtml(formatDate(message.createdAtUtc))}</time>
+      </article>`).join('')
+    : '<p class="chat-empty muted small-copy">Начните переписку с короткого приветствия.</p>';
+  thread.hidden = false;
+  app.querySelector('#chat-message-input').focus();
 }
 
 function setupWishlist() {
@@ -1005,19 +1299,8 @@ async function loadRecipient() {
     const recipient = await api.recipient(activeGroup.id);
     panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" class="recipient-avatar">` : ''}
       ${recipient.doNotGift ? `<div class="wishlist-avoid"><span>Пожалуйста, не дарите</span><p>${escapeHtml(recipient.doNotGift)}</p></div>` : ''}
-      <div class="divider"></div><p class="eyebrow">Его пожелания</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Участник пока не добавил пожеланий.</span>'}</div>
-      <div id="chat-panel" class="anonymous-chat">
-        <div class="divider"></div>
-        <div class="panel-title"><h2>Анонимный чат</h2></div>
-        <div id="chat-partners" class="chat-partners"></div>
-        <div id="chat-messages" class="chat-messages" aria-live="polite">Загружаем сообщения…</div>
-        <form id="chat-form" class="chat-form">
-          <input name="text" maxlength="2000" autocomplete="off" placeholder="Напишите сообщение…" required>
-          <button class="button button-primary button-small" type="submit">Отправить</button>
-        </form>
-      </div>`;
+      <div class="divider"></div><p class="eyebrow">Его пожелания</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Участник пока не добавил пожеланий.</span>'}</div>`;
   } catch (error) { panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><p class="muted small-copy">${escapeHtml(error.message)}</p>`; }
-  loadChat();
 }
 
 async function loadProgress() {
@@ -1038,80 +1321,6 @@ async function loadReveal() {
   } catch (error) { panel.textContent = error.message; }
 }
 
-async function loadChat() {
-  if (activeGroup.summary?.status === 'waiting') return;
-  const panel = app.querySelector('#chat-panel');
-  if (!panel) return;
-  panel.hidden = false;
-
-  const partnersPanel = app.querySelector('#chat-partners');
-  const messagesPanel = app.querySelector('#chat-messages');
-  const form = app.querySelector('#chat-form');
-  let activePartnerId = null;
-
-  const loadMessages = async () => {
-    if (!activePartnerId) return;
-    try {
-      const messages = await api.chatMessages(activeGroup.id, activePartnerId);
-      messagesPanel.innerHTML = messages.length
-        ? messages.map(message => {
-            const time = new Date(message.sentAtUtc).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-            return `<div class="chat-message ${message.isMine ? 'chat-message-mine' : 'chat-message-theirs'}"><span>${escapeHtml(message.text)}</span><time>${time}</time></div>`;
-          }).join('')
-        : '<p class="muted small-copy">Сообщений пока нет. Напишите первое.</p>';
-      messagesPanel.scrollTop = messagesPanel.scrollHeight;
-    } catch (error) {
-      messagesPanel.textContent = error.message;
-    }
-  };
-
-  try {
-    const partners = await api.chatPartners(activeGroup.id);
-    if (!partners.length) {
-      partnersPanel.innerHTML = '<p class="muted small-copy">Пара для чата не найдена.</p>';
-      form.hidden = true;
-      return;
-    }
-
-    activePartnerId = partners[0].memberId;
-    partnersPanel.innerHTML = partners.map(partner => `
-      <button type="button" class="chat-partner ${partner.memberId === activePartnerId ? 'is-active' : ''}" data-partner-id="${partner.memberId}">
-        ${escapeHtml(partner.role)}
-      </button>`).join('');
-
-    partnersPanel.querySelectorAll('[data-partner-id]').forEach(button => {
-      button.addEventListener('click', () => {
-        activePartnerId = button.dataset.partnerId;
-        partnersPanel.querySelectorAll('[data-partner-id]').forEach(item => item.classList.toggle('is-active', item === button));
-        loadMessages();
-      });
-    });
-
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      const input = form.elements.text;
-      const text = input.value.trim();
-      if (!text || !activePartnerId) return;
-      try {
-        await runButtonAction(form.querySelector('button[type="submit"]'), async () => {
-          await api.sendChatMessage(activeGroup.id, activePartnerId, text);
-          input.value = '';
-          await loadMessages();
-        });
-      } catch (error) {
-        showError(error);
-      }
-    });
-
-    await loadMessages();
-    if (chatPollTimer) clearInterval(chatPollTimer);
-    chatPollTimer = setInterval(loadMessages, 5000);
-  } catch (error) {
-    partnersPanel.textContent = error.message;
-    form.hidden = true;
-  }
-}
-
 document.querySelector('#settings-open').addEventListener('click', () => {
   const form = document.querySelector('#settings-form');
   const settings = connectionSettings();
@@ -1119,6 +1328,7 @@ document.querySelector('#settings-open').addEventListener('click', () => {
   form.elements.token.value = settings.token;
   settingsDialog.showModal();
 });
+document.querySelector('#notifications-open').addEventListener('click', openNotifications);
 document.querySelector('#profile-open').addEventListener('click', async event => {
   try {
     await runButtonAction(event.currentTarget, async () => openProfile(await api.me()));
