@@ -578,7 +578,9 @@ function renderProgressPanel(group) {
 }
 
 function renderRevealPanel(group) {
-  const canRevealPairs = group.pairsRevealed || new Date(group.giftExchangeDate).getTime() <= Date.now();
+  const drawCompleted = ['drawn', 'completed'].includes(group.summary?.status);
+  const canRevealPairs = drawCompleted
+    && (group.pairsRevealed || new Date(group.giftExchangeDate).getTime() <= Date.now());
   const revealButton = group.isOrganizer && canRevealPairs ? `
     <div class="divider"></div>
     <button id="reveal-toggle" class="button button-quiet button-small">${group.pairsRevealed ? 'Скрыть пары' : 'Открыть пары для всех'}</button>` : '';
