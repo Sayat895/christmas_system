@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using System.ComponentModel.DataAnnotations;
 using Santa.Api.Contracts;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -74,7 +75,33 @@ public sealed class AuthService(
         return user ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
     }
 
-    private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+    private static string NormalizeEmail(string? email)
+    {
+        var normalizedEmail = email?.Trim();
+        if (string.IsNullOrEmpty(normalizedEmail)
+            || normalizedEmail.Length > 254
+            || !IsValidEmail(normalizedEmail))
+        {
+            throw new ArgumentException("Введите корректный email, например name@example.com.");
+        }
+
+        return normalizedEmail.ToLowerInvariant();
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        if (!new EmailAddressAttribute().IsValid(email))
+        {
+            return false;
+        }
+
+        var domain = email[(email.LastIndexOf('@') + 1)..];
+        var labels = domain.Split('.');
+        return labels.Length > 1
+            && labels.All(label => label.Length is > 0 and <= 63
+                && label[0] != '-'
+                && label[^1] != '-');
+    }
 }
 
 public sealed class JwtTokenService(

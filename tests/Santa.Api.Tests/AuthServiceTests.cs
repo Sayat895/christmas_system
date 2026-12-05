@@ -83,4 +83,30 @@ public sealed class AuthServiceTests
                 new LoginRequest("santa@example.com", "incorrect password"),
                 CancellationToken.None));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-an-email")]
+    [InlineData("name@")]
+    [InlineData("name@example..com")]
+    public async Task Register_RejectsMalformedEmail(string email)
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes"));
+        var authService = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(signingKey, "Santa.Api", "Santa.Web"));
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            authService.Register(
+                new RegisterRequest(email, "Снегурочка", "correct horse battery staple"),
+                CancellationToken.None));
+
+        Assert.Contains("корректный email", exception.Message);
+        Assert.Empty(await dbContext.UserAccounts.ToListAsync());
+    }
 }

@@ -294,11 +294,28 @@ function renderAuth(message = '') {
 
   const form = app.querySelector('#auth-form');
   const nameLabel = app.querySelector('#auth-name-label');
+  const emailInput = form.elements.email;
   const passwordInput = form.elements.password;
   const title = app.querySelector('#auth-title');
   const submit = app.querySelector('#auth-submit');
   const switchButton = app.querySelector('#auth-switch');
   let isRegistering = false;
+
+  const validateEmail = () => {
+    emailInput.setCustomValidity(emailInput.validity.typeMismatch
+      ? 'Введите email в формате name@example.com.'
+      : '');
+  };
+  emailInput.addEventListener('input', validateEmail);
+  emailInput.addEventListener('blur', () => {
+    emailInput.value = emailInput.value.trim();
+    validateEmail();
+  });
+  emailInput.addEventListener('invalid', () => {
+    if (emailInput.validity.typeMismatch) {
+      app.querySelector('#auth-error').textContent = 'Проверьте email: нужен формат name@example.com.';
+    }
+  });
 
   switchButton.addEventListener('click', () => {
     isRegistering = !isRegistering;
@@ -313,6 +330,8 @@ function renderAuth(message = '') {
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    emailInput.value = emailInput.value.trim();
+    validateEmail();
     const formData = new FormData(form);
     const credentials = {
       email: String(formData.get('email')).trim(),
