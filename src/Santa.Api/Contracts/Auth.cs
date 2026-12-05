@@ -11,7 +11,11 @@ public sealed record LoginRequest(
     [param: Required, EmailAddress, StringLength(254)] string Email,
     [param: Required, StringLength(128, MinimumLength = 10)] string Password);
 
-public sealed record UserProfileResponse(Guid Id, string Email, string DisplayName);
+public sealed record UpdateProfileRequest(
+    [param: Required, StringLength(80, MinimumLength = 2)] string DisplayName,
+    [param: StringLength(2048)] string? AvatarUrl);
+
+public sealed record UserProfileResponse(Guid Id, string Email, string DisplayName, string? AvatarUrl);
 
 public sealed record AuthResponse(string AccessToken, DateTime ExpiresAtUtc, UserProfileResponse User);
 

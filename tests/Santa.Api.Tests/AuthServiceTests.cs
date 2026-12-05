@@ -83,4 +83,68 @@ public sealed class AuthServiceTests
                 new LoginRequest("santa@example.com", "incorrect password"),
                 CancellationToken.None));
     }
+
+    [Fact]
+    public async Task UpdateProfile_UpdatesExistingGroupMemberNamesAndAvatars()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var user = new UserAccount { Email = "santa@example.com", DisplayName = "Снегурочка" };
+        var firstGroup = new SantaGroup();
+        var secondGroup = new SantaGroup();
+        firstGroup.Members.Add(new GroupMember { UserId = user.Id, DisplayName = user.DisplayName });
+        secondGroup.Members.Add(new GroupMember { UserId = user.Id, DisplayName = user.DisplayName });
+        dbContext.AddRange(user, firstGroup, secondGroup);
+        await dbContext.SaveChangesAsync();
+
+        var authService = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes")),
+                "Santa.Api",
+                "Santa.Web"));
+
+        var profile = await authService.UpdateProfile(
+            user.Id,
+            new UpdateProfileRequest("  Снегурочка Новая  ", "https://example.com/avatar.png"),
+            CancellationToken.None);
+
+        Assert.Equal("Снегурочка Новая", profile.DisplayName);
+        Assert.Equal("https://example.com/avatar.png", profile.AvatarUrl);
+        var members = await dbContext.GroupMembers.Where(member => member.UserId == user.Id).ToListAsync();
+        Assert.All(members, member =>
+        {
+            Assert.Equal(profile.DisplayName, member.DisplayName);
+            Assert.Equal(profile.AvatarUrl, member.AvatarUrl);
+        });
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("not-a-url")]
+    public async Task UpdateProfile_RejectsUnsafeAvatarUrls(string avatarUrl)
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var user = new UserAccount { Email = "santa@example.com", DisplayName = "Снегурочка" };
+        dbContext.UserAccounts.Add(user);
+        await dbContext.SaveChangesAsync();
+        var authService = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes")),
+                "Santa.Api",
+                "Santa.Web"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => authService.UpdateProfile(
+            user.Id,
+            new UpdateProfileRequest("Снегурочка", avatarUrl),
+            CancellationToken.None));
+    }
 }

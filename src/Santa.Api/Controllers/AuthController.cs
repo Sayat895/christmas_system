@@ -28,6 +28,11 @@ public sealed class AuthController(
         authService.GetProfile(currentUserService.UserId, cancellationToken);
 
     [Authorize]
+    [HttpPut("me")]
+    public Task<UserProfileResponse> UpdateMe(UpdateProfileRequest request, CancellationToken cancellationToken) =>
+        authService.UpdateProfile(currentUserService.UserId, request, cancellationToken);
+
+    [Authorize]
     [HttpGet("me/deletion-impact")]
     public Task<AccountDeletionImpactResponse> DeletionImpact(CancellationToken cancellationToken) =>
         accountDeletionService.GetImpact(cancellationToken);

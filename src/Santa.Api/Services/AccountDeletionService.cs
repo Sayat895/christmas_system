@@ -143,6 +143,15 @@ public sealed class AccountDeletionService(
 
             if (group.DrawnAt is not null)
             {
+                var assignmentIds = await santaDbContext.DrawAssignments
+                    .Where(assignment => assignment.GroupId == group.Id
+                        && (assignment.GiverId == member.Id || assignment.RecipientId == member.Id))
+                    .Select(assignment => assignment.Id)
+                    .ToListAsync(cancellationToken);
+                var chatMessages = await santaDbContext.AnonymousChatMessages
+                    .Where(message => assignmentIds.Contains(message.DrawAssignmentId))
+                    .ToListAsync(cancellationToken);
+                santaDbContext.AnonymousChatMessages.RemoveRange(chatMessages);
                 member.UserId = Guid.NewGuid();
                 member.DisplayName = "Удалённый участник";
                 member.AvatarUrl = null;

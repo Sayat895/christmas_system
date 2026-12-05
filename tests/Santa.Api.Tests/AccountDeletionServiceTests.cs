@@ -100,6 +100,46 @@ public sealed class AccountDeletionServiceTests
         Assert.True(await dbContext.SantaGroups.AnyAsync(item => item.Id == group.Id));
     }
 
+    [Fact]
+    public async Task Delete_AnonymizesDrawnMemberAndRemovesChatHistory()
+    {
+        var organizer = NewUser("organizer@example.com");
+        var member = NewUser("member@example.com");
+        var group = NewGroup(organizer.Id, DateTime.UtcNow.Date.AddDays(14));
+        group.DrawnAt = DateTime.UtcNow;
+        var organizerMember = NewMember(group.Id, organizer.Id, "Organizer");
+        var deletedMember = NewMember(group.Id, member.Id, "Member");
+        group.Members.AddRange([organizerMember, deletedMember]);
+        var assignment = new DrawAssignment
+        {
+            GroupId = group.Id,
+            GiverId = deletedMember.Id,
+            RecipientId = organizerMember.Id
+        };
+
+        await using var dbContext = CreateDbContext();
+        dbContext.UserAccounts.AddRange(organizer, member);
+        dbContext.SantaGroups.Add(group);
+        dbContext.DrawAssignments.Add(assignment);
+        dbContext.AnonymousChatMessages.Add(new AnonymousChatMessage
+        {
+            DrawAssignmentId = assignment.Id,
+            SenderMemberId = deletedMember.Id,
+            Text = "Private message"
+        });
+        await dbContext.SaveChangesAsync();
+
+        await CreateService(dbContext, member.Id)
+            .Delete(new AccountDeletionRequest([]), CancellationToken.None);
+
+        Assert.False(await dbContext.UserAccounts.AnyAsync(account => account.Id == member.Id));
+        Assert.Equal(0, await dbContext.AnonymousChatMessages.CountAsync());
+        var savedMember = await dbContext.GroupMembers.SingleAsync(groupMember => groupMember.Id == deletedMember.Id);
+        Assert.Equal("Удалённый участник", savedMember.DisplayName);
+        Assert.NotEqual(member.Id, savedMember.UserId);
+        Assert.Single(await dbContext.DrawAssignments.ToListAsync());
+    }
+
     private static AccountDeletionService CreateService(SantaDbContext dbContext, Guid userId)
     {
         var currentUserService = new StubCurrentUserService(userId);

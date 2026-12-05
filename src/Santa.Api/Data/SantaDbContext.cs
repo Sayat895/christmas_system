@@ -12,6 +12,7 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
     public DbSet<AppNotification> AppNotifications => Set<AppNotification>();
     public DbSet<EmailOutboxMessage> EmailOutboxMessages => Set<EmailOutboxMessage>();
+    public DbSet<AnonymousChatMessage> AnonymousChatMessages => Set<AnonymousChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -19,6 +20,7 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
         modelBuilder.Entity<UserAccount>().HasIndex(user => user.Email).IsUnique();
         modelBuilder.Entity<UserAccount>().Property(user => user.Email).HasMaxLength(254);
         modelBuilder.Entity<UserAccount>().Property(user => user.DisplayName).HasMaxLength(80);
+        modelBuilder.Entity<UserAccount>().Property(user => user.AvatarUrl).HasMaxLength(2048);
         modelBuilder.Entity<UserAccount>().Property(user => user.PasswordHash).HasMaxLength(512);
         modelBuilder.Entity<GroupMember>().HasIndex(member => new { member.GroupId, member.UserId }).IsUnique();
         modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.GiverId }).IsUnique();
@@ -42,6 +44,18 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
         modelBuilder.Entity<EmailOutboxMessage>().Property(message => message.LastError).HasMaxLength(1_000);
         modelBuilder.Entity<EmailOutboxMessage>().HasIndex(message => message.NotificationId).IsUnique();
         modelBuilder.Entity<EmailOutboxMessage>().HasIndex(message => new { message.SentAtUtc, message.NextAttemptAtUtc });
+        modelBuilder.Entity<AnonymousChatMessage>().Property(message => message.Text).HasMaxLength(2_000);
+        modelBuilder.Entity<AnonymousChatMessage>().HasIndex(message => new { message.DrawAssignmentId, message.CreatedAtUtc });
+        modelBuilder.Entity<AnonymousChatMessage>()
+            .HasOne<DrawAssignment>()
+            .WithMany()
+            .HasForeignKey(message => message.DrawAssignmentId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<AnonymousChatMessage>()
+            .HasOne<GroupMember>()
+            .WithMany()
+            .HasForeignKey(message => message.SenderMemberId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Members).WithOne().HasForeignKey(member => member.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Exclusions).WithOne().HasForeignKey(exclusion => exclusion.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<GroupMember>().HasMany(member => member.Wishlist).WithOne().HasForeignKey(item => item.GroupMemberId).OnDelete(DeleteBehavior.Cascade);
