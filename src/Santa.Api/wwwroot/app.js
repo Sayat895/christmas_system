@@ -285,7 +285,15 @@ function renderNotificationList(dialog, notifications) {
   }
 
   list.innerHTML = notifications.map(notification => `
-    <article class="notification-card ${notification.isRead ? '' : 'notification-unread'}">
+    <article
+      class="notification-card ${notification.isRead ? '' : 'notification-unread'}"
+      style="cursor: pointer;"
+      role="button"
+      tabindex="0"
+      data-open-notification-group="${escapeHtml(notification.groupId || '')}"
+      data-open-notification-group-name="${escapeHtml(notification.groupName || '')}"
+      data-notification-read-id="${notification.isRead ? '' : escapeHtml(notification.id)}"
+    >
       <div class="notification-card-heading">
         <div><p class="eyebrow">${escapeHtml(notification.groupName)}</p><h3>${escapeHtml(notification.title)}</h3></div>
         ${notification.isRead ? '' : '<span class="notification-dot" aria-label="Новое"></span>'}
@@ -293,10 +301,7 @@ function renderNotificationList(dialog, notifications) {
       <p>${escapeHtml(notification.message)}</p>
       <div class="notification-card-footer">
         <time datetime="${escapeHtml(notification.createdAtUtc)}">${escapeHtml(formatDate(notification.createdAtUtc))}</time>
-        <div class="button-row">
-          <button class="button button-quiet button-small" type="button" data-open-notification-group="${escapeHtml(notification.groupId || '')}" data-open-notification-group-name="${escapeHtml(notification.groupName || '')}" data-notification-read-id="${notification.isRead ? '' : escapeHtml(notification.id)}">Открыть</button>
-          ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
-        </div>
+        ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
       </div>
     </article>`).join('');
 }
@@ -305,7 +310,13 @@ async function openNotifications() {
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog notification-dialog';
   dialog.innerHTML = `<section class="dialog-card">
-    <div class="dialog-heading"><div><p class="eyebrow">Ваши группы</p><h2>Уведомления</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <div class="dialog-heading">
+      <div><p class="eyebrow">Ваши группы</p><h2>Уведомления</h2></div>
+      <div class="button-row">
+        <button class="button button-quiet button-small" id="notifications-refresh" type="button">Обновить</button>
+        <button class="icon-button" type="button" data-close aria-label="Закрыть">×</button>
+      </div>
+    </div>
     <div class="email-test-row"><p class="muted small-copy">Письмо отправится на email вашего аккаунта.</p><button class="button button-quiet button-small" id="email-test" type="button">Отправить тестовое письмо</button></div>
     <p id="email-test-status" class="small-copy" role="status" aria-live="polite"></p>
     <div id="notification-list" class="notification-list"><p class="muted small-copy">Загружаем уведомления…</p></div>
@@ -314,6 +325,20 @@ async function openNotifications() {
   dialog.showModal();
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove());
+
+  const reloadNotifications = async () => {
+    renderNotificationList(dialog, await api.notifications());
+    await refreshNotificationCount();
+  };
+
+  dialog.querySelector('#notifications-refresh').addEventListener('click', async event => {
+    try {
+      await runButtonAction(event.currentTarget, reloadNotifications);
+    } catch (error) {
+      showError(error);
+    }
+  });
+
   dialog.querySelector('#email-test').addEventListener('click', async event => {
     const status = dialog.querySelector('#email-test-status');
     status.textContent = '';
@@ -326,20 +351,14 @@ async function openNotifications() {
       status.textContent = error.message;
     }
   });
+
   dialog.querySelector('#notification-list').addEventListener('click', async event => {
-    const openButton = event.target.closest('[data-open-notification-group]');
-    if (openButton) {
+    const markButton = event.target.closest('[data-mark-notification]');
+    if (markButton) {
       try {
-        await runButtonAction(openButton, async () => {
-          if (openButton.dataset.notificationReadId) {
-            await api.markNotificationRead(openButton.dataset.notificationReadId);
-            await refreshNotificationCount();
-          }
-          const targetGroupId = openButton.dataset.openNotificationGroup
-            || groupSummaries.find(group => group.name === openButton.dataset.openNotificationGroupName)?.id;
-          dialog.close();
-          if (targetGroupId) await openGroup(targetGroupId);
-          else await loadHome();
+        await runButtonAction(markButton, async () => {
+          await api.markNotificationRead(markButton.dataset.markNotification);
+          await reloadNotifications();
         });
       } catch (error) {
         showError(error);
@@ -347,22 +366,26 @@ async function openNotifications() {
       return;
     }
 
-    const button = event.target.closest('[data-mark-notification]');
-    if (!button) return;
+    const card = event.target.closest('[data-open-notification-group]');
+    if (!card) return;
 
     try {
-      await runButtonAction(button, async () => {
-        await api.markNotificationRead(button.dataset.markNotification);
-        renderNotificationList(dialog, await api.notifications());
+      if (card.dataset.notificationReadId) {
+        await api.markNotificationRead(card.dataset.notificationReadId);
         await refreshNotificationCount();
-      });
+      }
+      const targetGroupId = card.dataset.openNotificationGroup
+        || groupSummaries.find(group => group.name === card.dataset.openNotificationGroupName)?.id;
+      dialog.close();
+      if (targetGroupId) await openGroup(targetGroupId);
+      else await loadHome();
     } catch (error) {
       showError(error);
     }
   });
+
   try {
-    renderNotificationList(dialog, await api.notifications());
-    await refreshNotificationCount();
+    await reloadNotifications();
   } catch (error) {
     dialog.querySelector('#notification-list').innerHTML = `<p class="notification-error">${escapeHtml(error.message)}</p>`;
   }
@@ -742,6 +765,7 @@ function renderGroupHeader(group, summary) {
       <p>Обмен ${formatDate(group.giftExchangeDate)} · бюджет ${escapeHtml(group.budget)} ₸</p>
     </div>
     <div class="button-row">
+    <button class="button button-quiet button-small" id="refresh-group" type="button">Обновить</button>
       <details class="group-menu">
         <summary class="button button-quiet button-small">Меню группы</summary>
         <div class="group-menu-actions">${menuActions}</div>
@@ -980,8 +1004,14 @@ function renderGroup() {
         ${renderInviteCodePanel(group)}
       </aside>
     </div>`;
-
-  app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
+app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
+  app.querySelector('#refresh-group')?.addEventListener('click', async event => {
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await Promise.all([openGroup(group.id), refreshNotificationCount()]);
+      });
+    } catch (error) { showError(error); }
+  });
   app.querySelectorAll('[data-copy-invite], #copy-invite').forEach(button => button.addEventListener('click', async () => {
       const inviteLink = app.querySelector('#invite-link-preview')?.href;
       if (!inviteLink) {
