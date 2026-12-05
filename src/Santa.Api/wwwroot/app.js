@@ -765,7 +765,6 @@ function renderGroupHeader(group, summary) {
       <p>Обмен ${formatDate(group.giftExchangeDate)} · бюджет ${escapeHtml(group.budget)} ₸</p>
     </div>
     <div class="button-row">
-    <button class="button button-quiet button-small" id="refresh-group" type="button">Обновить</button>
       <details class="group-menu">
         <summary class="button button-quiet button-small">Меню группы</summary>
         <div class="group-menu-actions">${menuActions}</div>
@@ -1005,13 +1004,6 @@ function renderGroup() {
       </aside>
     </div>`;
 app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
-  app.querySelector('#refresh-group')?.addEventListener('click', async event => {
-    try {
-      await runButtonAction(event.currentTarget, async () => {
-        await Promise.all([openGroup(group.id), refreshNotificationCount()]);
-      });
-    } catch (error) { showError(error); }
-  });
   app.querySelectorAll('[data-copy-invite], #copy-invite').forEach(button => button.addEventListener('click', async () => {
       const inviteLink = app.querySelector('#invite-link-preview')?.href;
       if (!inviteLink) {
