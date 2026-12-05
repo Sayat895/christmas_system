@@ -293,7 +293,10 @@ function renderNotificationList(dialog, notifications) {
       <p>${escapeHtml(notification.message)}</p>
       <div class="notification-card-footer">
         <time datetime="${escapeHtml(notification.createdAtUtc)}">${escapeHtml(formatDate(notification.createdAtUtc))}</time>
-        ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
+        <div class="button-row">
+          <button class="button button-quiet button-small" type="button" data-open-notification-group="${escapeHtml(notification.groupId || '')}" data-open-notification-group-name="${escapeHtml(notification.groupName || '')}" data-notification-read-id="${notification.isRead ? '' : escapeHtml(notification.id)}">Открыть</button>
+          ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
+        </div>
       </div>
     </article>`).join('');
 }
@@ -324,6 +327,26 @@ async function openNotifications() {
     }
   });
   dialog.querySelector('#notification-list').addEventListener('click', async event => {
+    const openButton = event.target.closest('[data-open-notification-group]');
+    if (openButton) {
+      try {
+        await runButtonAction(openButton, async () => {
+          if (openButton.dataset.notificationReadId) {
+            await api.markNotificationRead(openButton.dataset.notificationReadId);
+            await refreshNotificationCount();
+          }
+          const targetGroupId = openButton.dataset.openNotificationGroup
+            || groupSummaries.find(group => group.name === openButton.dataset.openNotificationGroupName)?.id;
+          dialog.close();
+          if (targetGroupId) await openGroup(targetGroupId);
+          else await loadHome();
+        });
+      } catch (error) {
+        showError(error);
+      }
+      return;
+    }
+
     const button = event.target.closest('[data-mark-notification]');
     if (!button) return;
 
@@ -337,7 +360,6 @@ async function openNotifications() {
       showError(error);
     }
   });
-
   try {
     renderNotificationList(dialog, await api.notifications());
     await refreshNotificationCount();
