@@ -38,7 +38,7 @@ public sealed class PythonNotificationClient(
         var endpointSetting = configuration["Notifications:Url"];
         if (string.IsNullOrWhiteSpace(endpointSetting))
         {
-            return true;
+            return false;
         }
 
         if (!Uri.TryCreate(endpointSetting, UriKind.Absolute, out var endpoint)

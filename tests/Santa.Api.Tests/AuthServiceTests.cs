@@ -1,8 +1,11 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
+using Santa.Api.Contracts;
+using Santa.Api.Data;
 using Santa.Api.Domain;
 using Santa.Api.Services;
 
@@ -47,5 +50,37 @@ public sealed class AuthServiceTests
             PasswordVerificationResult.Failed,
             passwordHasher.VerifyHashedPassword(user, passwordHash, "wrong password"));
         Assert.NotEqual("correct horse battery staple", passwordHash);
+    }
+
+    [Fact]
+    public async Task Login_NormalizesEmailAndRejectsAnIncorrectPassword()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var passwordHasher = new PasswordHasher<UserAccount>();
+        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes"));
+        var authService = new AuthService(
+            dbContext,
+            passwordHasher,
+            new JwtTokenService(signingKey, "Santa.Api", "Santa.Web"));
+
+        await authService.Register(
+            new RegisterRequest("SANTA@example.com", " Снегурочка ", "correct horse battery staple"),
+            CancellationToken.None);
+
+        var login = await authService.Login(
+            new LoginRequest("santa@example.com", "correct horse battery staple"),
+            CancellationToken.None);
+
+        Assert.Equal("santa@example.com", login.User.Email);
+        Assert.Equal(
+            "Снегурочка",
+            login.User.DisplayName);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            authService.Login(
+                new LoginRequest("santa@example.com", "incorrect password"),
+                CancellationToken.None));
     }
 }

@@ -51,6 +51,18 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
+    public async Task NotifyExchangeReminder_ReturnsFalseWhenNoEndpointIsConfigured()
+    {
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(
+            (_, _) => throw new InvalidOperationException("No request should be sent.")));
+        var notificationClient = CreateNotificationClient(httpClient, null);
+
+        var wasDelivered = await notificationClient.NotifyExchangeReminder(Guid.NewGuid());
+
+        Assert.False(wasDelivered);
+    }
+
+    [Fact]
     public async Task NotifyDrawCompleted_SkipsAnInvalidEndpoint()
     {
         var handler = new StubHttpMessageHandler(
@@ -63,7 +75,7 @@ public sealed class PythonNotificationClientTests
         Assert.Equal(0, handler.RequestCount);
     }
 
-    private static PythonNotificationClient CreateNotificationClient(HttpClient httpClient, string endpoint)
+    private static PythonNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>

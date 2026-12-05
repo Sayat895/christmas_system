@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Pomelo.EntityFrameworkCore.MySql.Infrastructure;
 using Santa.Api.Contracts;
 using Santa.Api.Data;
+using Santa.Api.Domain;
 using Santa.Api.Services;
 
 namespace Santa.Api.Tests;
@@ -28,9 +29,38 @@ public sealed class SantaGroupServiceTests
             groupService.Join(new JoinGroupRequest(inviteCode!, "Santa"), CancellationToken.None));
     }
 
-    private sealed class StubCurrentUserService : ICurrentUserService
+    [Fact]
+    public async Task SetRevealed_RejectsGroupsThatHaveNotBeenDrawn()
     {
-        public Guid UserId { get; } = Guid.NewGuid();
+        var organizerId = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var santaDbContext = new SantaDbContext(options);
+        var group = new SantaGroup
+        {
+            OrganizerId = organizerId,
+            GiftExchangeDate = DateTime.UtcNow.Date.AddDays(-1)
+        };
+        santaDbContext.SantaGroups.Add(group);
+        await santaDbContext.SaveChangesAsync();
+
+        var groupService = new SantaGroupService(
+            santaDbContext,
+            new StubCurrentUserService(organizerId),
+            new SecretSantaDrawService(),
+            new StubNotificationClient());
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            groupService.SetRevealed(group.Id, true, CancellationToken.None));
+
+        Assert.Equal("Сначала проведите жеребьёвку.", exception.Message);
+        Assert.False((await santaDbContext.SantaGroups.SingleAsync()).PairsRevealed);
+    }
+
+    private sealed class StubCurrentUserService(Guid? userId = null) : ICurrentUserService
+    {
+        public Guid UserId { get; } = userId ?? Guid.NewGuid();
     }
 
     private sealed class StubNotificationClient : INotificationClient

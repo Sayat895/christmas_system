@@ -375,6 +375,11 @@ public sealed class SantaGroupService(
     public async Task SetRevealed(Guid groupId, bool revealed, CancellationToken cancellationToken)
     {
         var group = await GetGroupForOrganizer(groupId, cancellationToken);
+        if (revealed && group.DrawnAt is null)
+        {
+            throw new InvalidOperationException("Сначала проведите жеребьёвку.");
+        }
+
         if (revealed && DateTime.UtcNow.Date < group.GiftExchangeDate.Date)
         {
             throw new InvalidOperationException("Пары можно раскрыть только в день вручения.");
