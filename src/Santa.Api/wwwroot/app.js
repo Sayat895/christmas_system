@@ -61,7 +61,22 @@ function statusLabel(status) {
 }
 
 function setSignedIn(isSignedIn) {
+  document.querySelector('#profile-open').hidden = !isSignedIn;
   document.querySelector('#logout').hidden = !isSignedIn;
+}
+
+function openProfile(profile) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog';
+  dialog.innerHTML = `<section class="dialog-card">
+    <div class="dialog-heading"><div><p class="eyebrow">Ваш аккаунт</p><h2>Профиль</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <p><strong>Имя:</strong> ${escapeHtml(profile.displayName)}</p>
+    <p><strong>Email:</strong> ${escapeHtml(profile.email)}</p>
+  </section>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
 }
 
 function renderAuth(message = '') {
@@ -217,11 +232,14 @@ function openJoin(inviteCode = '') {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const group = await api.joinGroup({ inviteCode: String(form.get('inviteCode')).trim(), displayName: form.get('displayName') });
-      dialog.close();
-      history.replaceState(null, '', '/');
-      toast('Вы присоединились к группе.');
-      await openGroup(group.id);
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        const group = await api.joinGroup({ inviteCode: String(form.get('inviteCode')).trim(), displayName: form.get('displayName') });
+        dialog.close();
+        history.replaceState(null, '', '/');
+        toast('Вы присоединились к группе.');
+        await openGroup(group.id);
+      });
     } catch (error) { showError(error); }
   });
 }
@@ -242,7 +260,7 @@ function renderGroupHeader(group, summary) {
     ? '<button class="button button-primary button-small" id="draw">Провести жеребьёвку</button>'
     : '';
   const menuActions = [
-    '<button class="button button-quiet button-small" id="copy-invite" type="button">Копировать приглашение</button>',
+    '<button class="button button-quiet button-small" data-copy-invite type="button">Копировать приглашение</button>',
     group.isOrganizer && summary.status === 'waiting'
       ? '<button class="button button-quiet button-small" id="change-budget" type="button">Изменить бюджет группы</button>'
       : '',
@@ -382,10 +400,15 @@ function renderGiftStatusPanel(summary) {
 function renderInviteCodePanel(group) {
   if (!group.isOrganizer) return '';
 
+  const localhostQrHint = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    ? '<p class="muted small-copy">Для сканирования телефоном откройте сайт по IP-адресу компьютера в локальной сети или по опубликованному домену. Адрес localhost доступен только на этом компьютере.</p>'
+    : '';
+
   return `<section class="panel">
     <p class="eyebrow">Код группы</p>
     <p class="invite-code">${escapeHtml(group.inviteCode)}</p>
     <p class="muted small-copy">Пришлите участникам код или ссылку-приглашение.</p>
+    ${localhostQrHint}
     <div class="invite-qr-wrap">
       <img id="invite-qr" class="invite-qr" alt="QR-код для приглашения в группу" width="220" height="220">
       <span id="invite-qr-status" class="muted small-copy">Создаём QR-код…</span>
@@ -422,10 +445,10 @@ function renderGroup() {
     </div>`;
 
   app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
-  app.querySelector('#copy-invite')?.addEventListener('click', async () => {
+  app.querySelectorAll('[data-copy-invite], #copy-invite').forEach(button => button.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(inviteUrl); toast('Ссылка скопирована.'); }
     catch { toast(`Ссылка-приглашение: ${inviteUrl}`); }
-  });
+  }));
   const inviteQr = app.querySelector('#invite-qr');
   if (inviteQr) {
     api.inviteQr(group.id, inviteUrl).then(image => {
@@ -487,19 +510,38 @@ function renderGroup() {
     keepParticipantsDifferent(giverSelect, recipientSelect);
   }
   exclusionForm?.addEventListener('submit', async event => {
-    event.preventDefault(); const form = new FormData(event.currentTarget);
-    try { await api.exclusion(group.id, { giverId: form.get('giverId'), recipientId: form.get('recipientId') }); toast('Исключение сохранено.'); }
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        await api.exclusion(group.id, { giverId: form.get('giverId'), recipientId: form.get('recipientId') });
+        toast('Исключение сохранено.');
+        await openGroup(group.id);
+      });
+    }
     catch (error) { showError(error); }
   });
-  app.querySelectorAll('[data-remove-exclusion]').forEach(button => button.addEventListener('click', async () => {
-    try { await api.removeExclusion(group.id, button.dataset.removeExclusion); toast('Исключение удалено.'); await openGroup(group.id); }
+  app.querySelectorAll('[data-remove-exclusion]').forEach(button => button.addEventListener('click', async event => {
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await api.removeExclusion(group.id, event.currentTarget.dataset.removeExclusion);
+        toast('Исключение удалено.');
+        await openGroup(group.id);
+      });
+    }
     catch (error) { showError(error); }
   }));
   app.querySelector('#group-settings')?.addEventListener('submit', async event => {
-    event.preventDefault(); const form = new FormData(event.currentTarget);
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
     try {
-      await api.updateGroup(group.id, { name: form.get('name'), budget: Number(form.get('budget')), drawDate: new Date(`${form.get('drawDate')}T12:00:00`).toISOString(), giftExchangeDate: new Date(`${form.get('giftExchangeDate')}T12:00:00`).toISOString() });
-      toast('Настройки группы сохранены.'); await openGroup(group.id);
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        await api.updateGroup(group.id, { name: form.get('name'), budget: Number(form.get('budget')), drawDate: new Date(`${form.get('drawDate')}T12:00:00`).toISOString(), giftExchangeDate: new Date(`${form.get('giftExchangeDate')}T12:00:00`).toISOString() });
+        toast('Настройки группы сохранены.');
+        await openGroup(group.id);
+      });
     } catch (error) { showError(error); }
   });
   app.querySelector('#delete-group')?.addEventListener('click', async event => {
@@ -525,7 +567,14 @@ function renderGroup() {
     'Здорово, подарок получен!'
   ));
   app.querySelector('#reveal-toggle')?.addEventListener('click', async () => {
-    try { await api.setRevealed(group.id, !group.pairsRevealed); toast('Настройка раскрытия обновлена.'); await openGroup(group.id); }
+    const button = app.querySelector('#reveal-toggle');
+    try {
+      await runButtonAction(button, async () => {
+        await api.setRevealed(group.id, !group.pairsRevealed);
+        toast('Настройка раскрытия обновлена.');
+        await openGroup(group.id);
+      });
+    }
     catch (error) { showError(error); }
   });
   loadRecipient();
@@ -569,7 +618,13 @@ function setupWishlist() {
     const wishlistRows = [...list.querySelectorAll('.wishlist-row')];
     const wishlistItems = wishlistRows.map(wishlistRow => ({ name: wishlistRow.querySelector('[name="itemName"]').value.trim(), url: wishlistRow.querySelector('[name="itemUrl"]').value.trim() || null, comment: wishlistRow.querySelector('[name="itemComment"]').value.trim() || null, sizes: wishlistRow.querySelector('[name="itemSizes"]').value.trim() || null })).filter(wishlistItem => wishlistItem.name);
     const doNotGift = event.currentTarget.elements.doNotGift.value;
-    try { await api.wishlist(activeGroup.id, { doNotGift, items: wishlistItems }); toast('Вишлист сохранён.'); }
+    try {
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        await api.wishlist(activeGroup.id, { doNotGift, items: wishlistItems });
+        toast('Вишлист сохранён.');
+      });
+    }
     catch (error) { showError(error); }
   });
 }
@@ -618,6 +673,11 @@ document.querySelector('#settings-open').addEventListener('click', () => {
   form.elements.baseUrl.value = settings.baseUrl;
   form.elements.token.value = settings.token;
   settingsDialog.showModal();
+});
+document.querySelector('#profile-open').addEventListener('click', async event => {
+  try {
+    await runButtonAction(event.currentTarget, async () => openProfile(await api.me()));
+  } catch (error) { showError(error); }
 });
 document.querySelector('#logout').addEventListener('click', () => {
   saveConnection(connectionSettings().baseUrl, '');

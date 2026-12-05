@@ -77,8 +77,9 @@ public sealed class SantaGroupService(
 
         if (group.Members.All(member => member.UserId != currentUserId))
         {
-            group.Members.Add(new GroupMember
+            santaDbContext.GroupMembers.Add(new GroupMember
             {
+                GroupId = group.Id,
                 UserId = currentUserId,
                 DisplayName = request.DisplayName.Trim()
             });
@@ -264,20 +265,23 @@ public sealed class SantaGroupService(
 
         santaDbContext.WishlistItems.RemoveRange(member.Wishlist);
         member.DoNotGift = request.DoNotGift.Trim();
-        member.Wishlist = request.Items.Select(wishlistItem => new WishlistItem
+        var wishlistItems = request.Items.Select(wishlistItem => new WishlistItem
         {
+            GroupMemberId = member.Id,
             Name = wishlistItem.Name.Trim(),
             Url = NormalizeOptionalText(wishlistItem.Url),
             Comment = NormalizeOptionalText(wishlistItem.Comment),
             Sizes = NormalizeOptionalText(wishlistItem.Sizes)
         }).ToList();
 
+        santaDbContext.WishlistItems.AddRange(wishlistItems);
         await santaDbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task SetGiftPurchased(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
+        await EnsureDrawCompleted(groupId, cancellationToken);
         member.GiftPurchased = true;
         await santaDbContext.SaveChangesAsync(cancellationToken);
     }
@@ -285,6 +289,7 @@ public sealed class SantaGroupService(
     public async Task SetGiftReceived(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
+        await EnsureDrawCompleted(groupId, cancellationToken);
         member.GiftReceived = true;
         await santaDbContext.SaveChangesAsync(cancellationToken);
     }
@@ -428,6 +433,16 @@ public sealed class SantaGroupService(
         if (group.DrawnAt is not null)
         {
             throw new InvalidOperationException("После жеребьёвки менять группу нельзя.");
+        }
+    }
+
+    private async Task EnsureDrawCompleted(Guid groupId, CancellationToken cancellationToken)
+    {
+        var drawCompleted = await santaDbContext.SantaGroups
+            .AnyAsync(group => group.Id == groupId && group.DrawnAt != null, cancellationToken);
+        if (!drawCompleted)
+        {
+            throw new InvalidOperationException("Статус подарка можно отметить после жеребьёвки.");
         }
     }
 

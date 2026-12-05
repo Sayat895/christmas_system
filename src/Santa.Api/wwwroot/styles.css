@@ -125,6 +125,9 @@ input:focus, textarea:focus, select:focus { border-color: #689277; box-shadow: 0
   .hero .button-row, .connection-copy .button-row { width: 100%; }.hero .button-row .button, .connection-copy .button-row .button { flex: 1 1 auto; }
   .group-grid, .group-layout { grid-template-columns: 1fr; }.group-header { display: block; }.group-header .button-row { margin-top: 15px; }.group-header .button-row .button { flex: 1; }.field-grid { grid-template-columns: 1fr; }.panel { padding: 17px; }
 }
+@media (max-width: 440px) {
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+}
 @media (max-width: 420px) {
   .app-shell { width: calc(100% - 24px); }
   .brand { gap: 8px; font-size: 15px; }.brand-mark { width: 35px; height: 35px; }
