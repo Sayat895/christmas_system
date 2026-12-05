@@ -117,7 +117,7 @@ input:focus, textarea:focus, select:focus { border-color: #689277; box-shadow: 0
 .chat-message { max-width: 82%; display: grid; gap: 3px; padding: 8px 10px; border-radius: 11px; font-size: 12px; line-height: 1.35; }
 .chat-message span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-message time { color: var(--muted); font-size: 9px; }
-.chat-message-mine { align-self: flex-end; color: white; background: var(--pine); border-bottom-right-radius: 3px; }
+.chat-message-mine { align-self: flex-end; color: #173324; background: var(--pine); border-bottom-right-radius: 3px; }
 .chat-message-mine time { color: #dce8de; }
 .chat-message-theirs { align-self: flex-start; background: #eee8d8; border-bottom-left-radius: 3px; }
 .chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; margin-top: 9px; }
