@@ -22,6 +22,39 @@ namespace Santa.Api.Migrations
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("Santa.Api.Domain.ChatMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("MemberId1")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("MemberId2")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid>("SenderMemberId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("varchar(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "MemberId1", "MemberId2");
+
+                    b.ToTable("ChatMessages");
+                });
+
             modelBuilder.Entity("Santa.Api.Domain.AnonymousChatMessage", b =>
                 {
                     b.Property<Guid>("Id")
