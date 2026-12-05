@@ -63,3 +63,31 @@ public sealed class UserAccount
     public string PasswordHash { get; set; } = "";
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class AppNotification
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string GroupName { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Message { get; set; } = "";
+    public string DeduplicationKey { get; set; } = "";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? ReadAtUtc { get; set; }
+}
+
+public sealed class EmailOutboxMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid NotificationId { get; set; }
+    public Guid RecipientUserId { get; set; }
+    public string RecipientEmail { get; set; } = "";
+    public string Subject { get; set; } = "";
+    public string Body { get; set; } = "";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime NextAttemptAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? SentAtUtc { get; set; }
+    public int AttemptCount { get; set; }
+    public string? LastError { get; set; }
+}

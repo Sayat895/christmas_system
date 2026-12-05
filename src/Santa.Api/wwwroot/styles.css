@@ -222,6 +222,30 @@ select option:checked { color: white; background: var(--pine); }
 .profile-avatar { width: 52px; height: 52px; flex: 0 0 auto; display: grid; place-items: center; color: white; background: linear-gradient(145deg, #397554, var(--pine)); border: 3px solid #e8efe7; border-radius: 50%; font-family: "Cormorant Garamond", Georgia, serif; font-size: 25px; }
 .profile-details { display: grid; gap: 10px; margin: 5px 0 0; }
 .profile-details > div { display: grid; gap: 4px; padding: 12px 14px; background: #f7f5ed; border: 1px solid var(--line); border-radius: 12px; }
+.notification-open { position: relative; }
+.notification-count { min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; color: white; background: var(--berry); border-radius: 99px; font-size: 10px; font-weight: 800; }
+.notification-dialog { width: min(100% - 24px, 560px); }
+.notification-list { display: grid; max-height: min(65vh, 620px); gap: 10px; overflow-y: auto; padding: 2px; }
+.notification-card { padding: 15px; background: #f8f6ef; border: 1px solid var(--line); border-radius: 14px; }
+.notification-unread { background: linear-gradient(120deg, #f8f6ef, #edf4ec); border-color: #cdddcf; }
+.notification-card-heading, .notification-card-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.notification-card-heading h3 { margin: 4px 0 0; color: var(--pine); font-size: 14px; }
+.notification-card > p { margin: 10px 0; color: #536258; font-size: 12px; line-height: 1.65; }
+.notification-card-footer { align-items: center; color: var(--muted); font-size: 10px; }
+.notification-card-footer .button { min-height: 32px; padding: 6px 10px; }
+.notification-dot { width: 9px; height: 9px; flex: 0 0 auto; margin: 5px 3px 0 0; background: var(--berry); border-radius: 50%; }
+.notification-empty { display: grid; justify-items: center; padding: 35px 18px; color: var(--muted); text-align: center; }
+.notification-empty > span { color: var(--gold); font-size: 28px; }
+.notification-empty h3 { margin: 8px 0 4px; color: var(--pine); font: 600 26px/1.1 "Cormorant Garamond", Georgia, serif; }
+.notification-empty p { margin: 0; font-size: 12px; }
+.notification-error { margin: 0; color: #943d3b; font-size: 12px; line-height: 1.5; }
+.account-delete-dialog { width: min(100% - 24px, 540px); }
+.account-delete-dialog .dialog-card { max-height: min(90vh, 760px); overflow-y: auto; }
+.account-delete-section { display: grid; gap: 10px; padding: 14px; background: #f8f6ef; border: 1px solid var(--line); border-radius: 14px; }
+.account-delete-section h3 { margin: 0; color: var(--pine); font-size: 13px; }
+.account-delete-section p { margin: 0; }
+.account-delete-section ul { display: grid; gap: 5px; margin: 0; padding-left: 18px; color: #536258; font-size: 12px; }
+.profile-actions { display: flex; justify-content: flex-end; padding-top: 5px; border-top: 1px solid var(--line); }
 .profile-details dt { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .profile-details dd { margin: 0; color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
 .profile-dialog .dialog-card > p { margin: 0; }

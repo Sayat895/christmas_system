@@ -34,6 +34,13 @@ services:
       JWT_SIGNING_KEY: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY before starting Compose}"
       Notifications__Url: ${NOTIFICATIONS_URL:-}
       Notifications__Secret: ${NOTIFICATIONS_SECRET:-}
+      Email__SmtpHost: ${EMAIL_SMTP_HOST:-}
+      Email__SmtpPort: ${EMAIL_SMTP_PORT:-587}
+      Email__Username: ${EMAIL_USERNAME:-}
+      Email__Password: ${EMAIL_PASSWORD:-}
+      Email__FromAddress: ${EMAIL_FROM_ADDRESS:-}
+      Email__FromName: ${EMAIL_FROM_NAME:-Тайный Санта}
+      Email__UseSsl: ${EMAIL_USE_SSL:-false}
     ports:
       - "5019:8080"
 

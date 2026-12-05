@@ -8,7 +8,8 @@ public sealed class SantaGroupService(
     SantaDbContext santaDbContext,
     ICurrentUserService currentUserService,
     SecretSantaDrawService drawService,
-    INotificationClient notificationClient)
+    INotificationClient notificationClient,
+    AppNotificationService appNotificationService)
 {
     public async Task<GroupAccessResponse> Create(CreateGroupRequest request, CancellationToken cancellationToken)
     {
@@ -208,6 +209,13 @@ public sealed class SantaGroupService(
             }
 
             group.DrawnAt = DateTime.UtcNow;
+            await appNotificationService.AddForGroupMembers(
+                group,
+                "draw-completed",
+                "Жеребьёвка проведена",
+                $"Жеребьёвка в группе «{group.Name}» завершена. Откройте группу, чтобы узнать своего получателя.",
+                $"draw-completed:{group.Id}",
+                cancellationToken);
             await santaDbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }

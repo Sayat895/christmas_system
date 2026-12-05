@@ -3,6 +3,7 @@ import { api, connectionSettings, saveConnection } from './api.js';
 const app = document.querySelector('#app');
 const settingsDialog = document.querySelector('#settings-dialog');
 const toastElement = document.querySelector('#toast');
+const INVITE_BASE_URL_KEY = 'santa.inviteBaseUrl';
 let groupSummaries = [];
 let activeGroup = null;
 let toastTimer;
@@ -30,6 +31,7 @@ const dateKey = date => [
   String(date.getUTCMonth() + 1).padStart(2, '0'),
   String(date.getUTCDate()).padStart(2, '0')
 ].join('-');
+const isLoopbackHost = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 const safeHttpUrl = value => {
   try {
     const url = new URL(value);
@@ -38,6 +40,15 @@ const safeHttpUrl = value => {
     return '';
   }
 };
+const savedInviteBaseUrl = safeHttpUrl(localStorage.getItem(INVITE_BASE_URL_KEY) || '');
+if (savedInviteBaseUrl) {
+  const savedHost = new URL(savedInviteBaseUrl).hostname;
+  if (isLoopbackHost(savedHost) && !isLoopbackHost(location.hostname)) {
+    localStorage.removeItem(INVITE_BASE_URL_KEY);
+  } else {
+    inviteBaseUrl = new URL(savedInviteBaseUrl).origin;
+  }
+}
 let openDatePicker = null;
 
 function renderDatePicker(name, value = '', minDate = '') {
@@ -247,8 +258,76 @@ function statusLabel(status) {
 }
 
 function setSignedIn(isSignedIn) {
+  document.querySelector('#notifications-open').hidden = !isSignedIn;
   document.querySelector('#profile-open').hidden = !isSignedIn;
   document.querySelector('#logout').hidden = !isSignedIn;
+}
+
+async function refreshNotificationCount() {
+  if (!connectionSettings().token) return;
+  const count = await api.unreadNotificationCount();
+  const countElement = document.querySelector('#notification-count');
+  countElement.textContent = count > 99 ? '99+' : String(count);
+  countElement.hidden = count === 0;
+  document.querySelector('#notifications-open').setAttribute(
+    'aria-label',
+    count ? `Уведомления, непрочитанных: ${count}` : 'Уведомления'
+  );
+}
+
+function renderNotificationList(dialog, notifications) {
+  const list = dialog.querySelector('#notification-list');
+  if (!notifications.length) {
+    list.innerHTML = '<div class="notification-empty"><span aria-hidden="true">✦</span><h3>Пока всё спокойно</h3><p>Здесь появятся новости о ваших группах.</p></div>';
+    return;
+  }
+
+  list.innerHTML = notifications.map(notification => `
+    <article class="notification-card ${notification.isRead ? '' : 'notification-unread'}">
+      <div class="notification-card-heading">
+        <div><p class="eyebrow">${escapeHtml(notification.groupName)}</p><h3>${escapeHtml(notification.title)}</h3></div>
+        ${notification.isRead ? '' : '<span class="notification-dot" aria-label="Новое"></span>'}
+      </div>
+      <p>${escapeHtml(notification.message)}</p>
+      <div class="notification-card-footer">
+        <time datetime="${escapeHtml(notification.createdAtUtc)}">${escapeHtml(formatDate(notification.createdAtUtc))}</time>
+        ${notification.isRead ? '' : `<button class="button button-quiet button-small" type="button" data-mark-notification="${escapeHtml(notification.id)}">Понятно</button>`}
+      </div>
+    </article>`).join('');
+}
+
+async function openNotifications() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog notification-dialog';
+  dialog.innerHTML = `<section class="dialog-card">
+    <div class="dialog-heading"><div><p class="eyebrow">Ваши группы</p><h2>Уведомления</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <div id="notification-list" class="notification-list"><p class="muted small-copy">Загружаем уведомления…</p></div>
+  </section>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#notification-list').addEventListener('click', async event => {
+    const button = event.target.closest('[data-mark-notification]');
+    if (!button) return;
+
+    try {
+      await runButtonAction(button, async () => {
+        await api.markNotificationRead(button.dataset.markNotification);
+        renderNotificationList(dialog, await api.notifications());
+        await refreshNotificationCount();
+      });
+    } catch (error) {
+      showError(error);
+    }
+  });
+
+  try {
+    renderNotificationList(dialog, await api.notifications());
+    await refreshNotificationCount();
+  } catch (error) {
+    dialog.querySelector('#notification-list').innerHTML = `<p class="notification-error">${escapeHtml(error.message)}</p>`;
+  }
 }
 
 function openProfile(profile) {
@@ -267,11 +346,73 @@ function openProfile(profile) {
       <div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div>
     </dl>
     <p class="muted small-copy">Профиль виден только вам. Участники группы видят ваше имя.</p>
+    <div class="profile-actions">
+      <button class="button button-danger button-small" id="account-delete-open" type="button">Удалить аккаунт</button>
+    </div>
   </section>`;
   document.body.append(dialog);
   dialog.showModal();
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#account-delete-open').addEventListener('click', async event => {
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        dialog.close();
+        await openAccountDeletionDialog();
+      });
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+async function openAccountDeletionDialog() {
+  const impact = await api.accountDeletionImpact();
+  const preservedGroups = impact.groups.filter(group => group.willBePreserved);
+  const removedGroups = impact.groups.filter(group => group.isOrganizer && !group.willBePreserved);
+  const missingSuccessors = preservedGroups.filter(group => group.eligibleSuccessors.length === 0);
+  const transferFields = preservedGroups.map(group => `
+    <label>${escapeHtml(group.name)} · обмен ${escapeHtml(formatDate(group.giftExchangeDate))}
+      <select name="successor" data-transfer-group="${escapeHtml(group.id)}" required>
+        <option value="">Выберите нового организатора</option>
+        ${group.eligibleSuccessors.map(candidate => `<option value="${escapeHtml(candidate.userId)}">${escapeHtml(candidate.displayName)}</option>`).join('')}
+      </select>
+    </label>`).join('');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog account-delete-dialog';
+  dialog.innerHTML = `<form class="dialog-card" id="account-delete-form">
+    <div class="dialog-heading"><div><p class="eyebrow">Подтвердите действие</p><h2>Удалить аккаунт?</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+    <p class="muted small-copy">Это действие нельзя отменить. ${impact.groups.length ? 'Участники ваших групп получат уведомление.' : 'Вы не состоите в группах.'}</p>
+    ${preservedGroups.length ? `<div class="account-delete-section"><h3>Эти группы сохранятся</h3><p class="muted small-copy">До обмена меньше недели. Выберите нового организатора для каждой группы. Если жеребьёвка уже состоялась, запись о вас останется обезличенной, чтобы не менять пары.</p>${transferFields}</div>` : ''}
+    ${removedGroups.length ? `<div class="account-delete-section"><h3>Эти группы будут удалены</h3><ul>${removedGroups.map(group => `<li>${escapeHtml(group.name)} · обмен ${escapeHtml(formatDate(group.giftExchangeDate))}</li>`).join('')}</ul></div>` : ''}
+    ${missingSuccessors.length ? '<p class="notification-error">В одной из сохраняемых групп пока нет другого участника. Добавьте участника и повторите удаление.</p>' : ''}
+    <p class="notification-error" id="account-delete-error" role="alert"></p>
+    <div class="button-row"><button class="button button-quiet" type="button" data-close>Отмена</button><button class="button button-danger" type="submit" ${missingSuccessors.length ? 'disabled' : ''}>Удалить аккаунт</button></div>
+  </form>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const organizerTransfers = [...dialog.querySelectorAll('[data-transfer-group]')].map(select => ({
+      groupId: select.dataset.transferGroup,
+      newOrganizerUserId: select.value
+    }));
+
+    try {
+      const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+      await runButtonAction(submitButton, async () => {
+        await api.deleteAccount({ organizerTransfers });
+        saveConnection(connectionSettings().baseUrl, '');
+        dialog.close();
+        renderAuth();
+        toast('Аккаунт удалён. Участники групп получат уведомления.');
+      });
+    } catch (error) {
+      dialog.querySelector('#account-delete-error').textContent = error.message;
+    }
+  });
 }
 
 function renderAuth(message = '') {
@@ -365,6 +506,10 @@ async function loadHome() {
   }
   setSignedIn(true);
   loading('Загружаем ваши группы…');
+  refreshNotificationCount().catch(error => {
+    console.error('Не удалось обновить счётчик уведомлений.', error);
+    if (error.status !== 401) showError(new Error(`Уведомления не загрузились: ${error.message}`));
+  });
   try {
     groupSummaries = await api.groups();
     renderHome();
@@ -620,7 +765,7 @@ function renderGiftStatusPanel(summary) {
 function renderInviteCodePanel(group) {
   if (!group.isOrganizer) return '';
 
-  const localhostQrHint = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  const localhostQrHint = isLoopbackHost(location.hostname)
     ? '<p class="invite-help">Адрес localhost открывается только на этом компьютере. Чтобы пригласить с телефона, укажите IPv4-адрес компьютера (узнать его можно командой <code>ipconfig</code>); оба устройства должны быть в одной сети. Если ссылка не открывается, проверьте, разрешён ли доступ через брандмауэр Windows к порту 5019.</p>'
     : '';
 
@@ -743,6 +888,7 @@ function renderGroup() {
         }
 
         inviteBaseUrl = new URL(inviteLink).origin;
+        localStorage.setItem(INVITE_BASE_URL_KEY, inviteBaseUrl);
         inviteBaseInput.value = inviteBaseUrl;
         inviteLinkPreview.href = inviteLink;
         inviteLinkPreview.textContent = inviteLink;
@@ -996,6 +1142,7 @@ document.querySelector('#settings-open').addEventListener('click', () => {
   form.elements.token.value = settings.token;
   settingsDialog.showModal();
 });
+document.querySelector('#notifications-open').addEventListener('click', openNotifications);
 document.querySelector('#profile-open').addEventListener('click', async event => {
   try {
     await runButtonAction(event.currentTarget, async () => openProfile(await api.me()));

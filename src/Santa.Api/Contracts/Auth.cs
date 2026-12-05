@@ -14,3 +14,7 @@ public sealed record LoginRequest(
 public sealed record UserProfileResponse(Guid Id, string Email, string DisplayName);
 
 public sealed record AuthResponse(string AccessToken, DateTime ExpiresAtUtc, UserProfileResponse User);
+
+public sealed record AccountDeletionRequest(IReadOnlyList<OrganizerTransferRequest>? OrganizerTransfers);
+
+public sealed record OrganizerTransferRequest(Guid GroupId, Guid NewOrganizerUserId);

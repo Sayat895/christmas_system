@@ -19,11 +19,13 @@ public sealed class SantaGroupServiceTests
             .UseMySql("Server=localhost;Database=santa", new MySqlServerVersion(new Version(8, 0, 36)))
             .Options;
         using var santaDbContext = new SantaDbContext(options);
+        var currentUserService = new StubCurrentUserService();
         var groupService = new SantaGroupService(
             santaDbContext,
-            new StubCurrentUserService(),
+            currentUserService,
             new SecretSantaDrawService(),
-            new StubNotificationClient());
+            new StubNotificationClient(),
+            new AppNotificationService(santaDbContext, currentUserService));
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() =>
             groupService.Join(new JoinGroupRequest(inviteCode!, "Santa"), CancellationToken.None));
@@ -45,11 +47,13 @@ public sealed class SantaGroupServiceTests
         santaDbContext.SantaGroups.Add(group);
         await santaDbContext.SaveChangesAsync();
 
+        var currentUserService = new StubCurrentUserService(organizerId);
         var groupService = new SantaGroupService(
             santaDbContext,
-            new StubCurrentUserService(organizerId),
+            currentUserService,
             new SecretSantaDrawService(),
-            new StubNotificationClient());
+            new StubNotificationClient(),
+            new AppNotificationService(santaDbContext, currentUserService));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             groupService.SetRevealed(group.Id, true, CancellationToken.None));
