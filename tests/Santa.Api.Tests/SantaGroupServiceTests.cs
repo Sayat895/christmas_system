@@ -41,7 +41,7 @@ public sealed class SantaGroupServiceTests
         public Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public Task NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 }

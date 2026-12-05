@@ -8,7 +8,7 @@ public interface INotificationClient
 
     Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default);
 
-    Task NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default);
+    Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default);
 }
 
 public sealed class PythonNotificationClient(
@@ -16,16 +16,20 @@ public sealed class PythonNotificationClient(
     IConfiguration configuration,
     ILogger<PythonNotificationClient> logger) : INotificationClient
 {
-    public Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default) =>
-        Send("draw.completed", groupId, null, cancellationToken);
+    public async Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default)
+    {
+        await Send("draw.completed", groupId, null, cancellationToken);
+    }
 
-    public Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default) =>
-        Send("chat.message", groupId, recipientId, cancellationToken);
+    public async Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default)
+    {
+        await Send("chat.message", groupId, recipientId, cancellationToken);
+    }
 
-    public Task NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
+    public Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
         Send("exchange.reminder", groupId, null, cancellationToken);
 
-    private async Task Send(
+    private async Task<bool> Send(
         string eventName,
         Guid groupId,
         Guid? recipientId,
@@ -34,14 +38,14 @@ public sealed class PythonNotificationClient(
         var endpointSetting = configuration["Notifications:Url"];
         if (string.IsNullOrWhiteSpace(endpointSetting))
         {
-            return;
+            return true;
         }
 
         if (!Uri.TryCreate(endpointSetting, UriKind.Absolute, out var endpoint)
             || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
         {
             logger.LogError("Notification URL is not a valid HTTP endpoint");
-            return;
+            return false;
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -59,14 +63,17 @@ public sealed class PythonNotificationClient(
         {
             using var response = await httpClient.SendAsync(request, cancellationToken);
             response.EnsureSuccessStatusCode();
+            return true;
         }
         catch (HttpRequestException exception)
         {
             logger.LogWarning(exception, "Notification {EventName} failed for group {GroupId}", eventName, groupId);
+            return false;
         }
         catch (OperationCanceledException exception)
         {
             logger.LogWarning(exception, "Notification {EventName} timed out for group {GroupId}", eventName, groupId);
+            return false;
         }
     }
 

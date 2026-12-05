@@ -7,12 +7,29 @@ let groupSummaries = [];
 let activeGroup = null;
 let toastTimer;
 let inviteQrObjectUrl = null;
+let inviteQrRequestId = 0;
+let inviteBaseUrl = location.origin;
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const formatDate = value => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
 const todayInput = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const dateInput = value => new Date(value).toISOString().slice(0, 10);
 const initials = value => (value || 'С').trim().slice(0, 1).toLocaleUpperCase('ru-RU');
+const parseDateInput = value => {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+};
+const formatDateInput = value => new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC'
+}).format(parseDateInput(value));
+const dateKey = date => [
+  date.getUTCFullYear(),
+  String(date.getUTCMonth() + 1).padStart(2, '0'),
+  String(date.getUTCDate()).padStart(2, '0')
+].join('-');
 const safeHttpUrl = value => {
   try {
     const url = new URL(value);
@@ -21,6 +38,174 @@ const safeHttpUrl = value => {
     return '';
   }
 };
+let openDatePicker = null;
+
+function renderDatePicker(name, value = '', minDate = '') {
+  const initialDate = value || minDate || todayInput();
+  return `<div class="date-picker" data-date-picker data-calendar-month="${initialDate.slice(0, 7)}" data-min-date="${escapeHtml(minDate)}">
+    <input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" data-date-value>
+    <button class="date-picker-trigger" type="button" data-date-trigger aria-haspopup="dialog" aria-expanded="false" aria-invalid="false">
+      <span data-date-label>${value ? escapeHtml(formatDateInput(value)) : 'Выберите дату'}</span><svg class="date-picker-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <rect x="3" y="4.5" width="14" height="12.5" rx="2" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M6.5 2.75v3.5M13.5 2.75v3.5M3.5 8h13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M6.5 11.5h.01M10 11.5h.01M13.5 11.5h.01M6.5 14.5h.01M10 14.5h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <div class="calendar-popover" data-date-popover role="dialog" aria-label="Выбор даты" hidden>
+      <div class="calendar-heading">
+        <button class="calendar-nav-button" type="button" data-calendar-prev aria-label="Предыдущий месяц">‹</button>
+        <strong data-calendar-month-label></strong>
+        <button class="calendar-nav-button" type="button" data-calendar-next aria-label="Следующий месяц">›</button>
+      </div>
+      <div class="calendar-weekdays" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+      <div class="calendar-days" data-calendar-days></div>
+      <p class="date-picker-error" data-date-error hidden>Выберите дату.</p>
+    </div>
+  </div>`;
+}
+
+function updateDatePicker(picker) {
+  const [year, month] = picker.dataset.calendarMonth.split('-').map(Number);
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  const mondayOffset = (firstDay.getUTCDay() + 6) % 7;
+  const startTime = firstDay.getTime() - mondayOffset * 86_400_000;
+  const selectedDate = picker.querySelector('[data-date-value]').value;
+  const minimumDate = picker.dataset.minDate;
+  const monthLabel = new Intl.DateTimeFormat('ru-RU', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(firstDay);
+
+  picker.querySelector('[data-calendar-month-label]').textContent = monthLabel;
+  picker.querySelector('[data-calendar-days]').innerHTML = Array.from({ length: 42 }, (_, dayIndex) => {
+    const calendarDate = new Date(startTime + dayIndex * 86_400_000);
+    const calendarDateKey = dateKey(calendarDate);
+    const isOutsideMonth = calendarDate.getUTCMonth() !== month - 1;
+    const isSelected = calendarDateKey === selectedDate;
+    const isDisabled = Boolean(minimumDate && calendarDateKey < minimumDate);
+    const classes = [
+      'calendar-day',
+      isOutsideMonth ? 'calendar-day-outside' : '',
+      isSelected ? 'is-selected' : ''
+    ].filter(Boolean).join(' ');
+    const accessibleDate = formatDateInput(calendarDateKey);
+
+    return `<button class="${classes}" type="button" data-calendar-day="${calendarDateKey}" aria-label="${accessibleDate}" aria-pressed="${isSelected}" tabindex="${isSelected ? '0' : '-1'}" ${isDisabled ? 'disabled' : ''}>${calendarDate.getUTCDate()}</button>`;
+  }).join('');
+
+  const activeDay = picker.querySelector('.calendar-day.is-selected:not(:disabled)')
+    || picker.querySelector('.calendar-day:not(:disabled)');
+  if (activeDay) activeDay.tabIndex = 0;
+
+  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+  picker.querySelector('[data-calendar-prev]').disabled = Boolean(minimumDate && monthKey <= minimumDate.slice(0, 7));
+}
+
+function closeDatePicker(restoreFocus = false) {
+  if (!openDatePicker) return;
+
+  const picker = openDatePicker;
+  picker.querySelector('[data-date-popover]').hidden = true;
+  picker.querySelector('[data-date-trigger]').setAttribute('aria-expanded', 'false');
+  openDatePicker = null;
+  if (restoreFocus) picker.querySelector('[data-date-trigger]').focus();
+}
+
+function validateDatePickerForm(form) {
+  const emptyPicker = [...form.querySelectorAll('[data-date-picker]')].find(picker => !picker.querySelector('[data-date-value]').value);
+  if (!emptyPicker) return true;
+
+  closeDatePicker();
+  openDatePicker = emptyPicker;
+  updateDatePicker(emptyPicker);
+  emptyPicker.querySelector('[data-date-popover]').hidden = false;
+  emptyPicker.querySelector('[data-date-trigger]').setAttribute('aria-expanded', 'true');
+  emptyPicker.querySelector('[data-date-trigger]').setAttribute('aria-invalid', 'true');
+  emptyPicker.querySelector('[data-date-error]').hidden = false;
+  emptyPicker.dataset.invalid = 'true';
+  emptyPicker.querySelector('[data-date-trigger]').focus();
+  return false;
+}
+
+app.addEventListener('click', event => {
+  const target = event.target instanceof Element ? event.target : null;
+  const datePicker = target?.closest('[data-date-picker]');
+  const trigger = target?.closest('[data-date-trigger]');
+
+  if (trigger && datePicker) {
+    if (openDatePicker === datePicker) {
+      closeDatePicker();
+      return;
+    }
+
+    closeDatePicker();
+    openDatePicker = datePicker;
+    if (!datePicker.dataset.calendarMonth) {
+      datePicker.dataset.calendarMonth = datePicker.querySelector('[data-date-value]').value.slice(0, 7) || todayInput().slice(0, 7);
+    }
+    updateDatePicker(datePicker);
+    datePicker.querySelector('[data-date-popover]').hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    const selectedDay = datePicker.querySelector('.calendar-day.is-selected:not(:disabled)');
+    (selectedDay || datePicker.querySelector('.calendar-day:not(:disabled)'))?.focus();
+    return;
+  }
+
+  if (target?.closest('[data-calendar-prev]') && datePicker) {
+    const [year, month] = datePicker.dataset.calendarMonth.split('-').map(Number);
+    datePicker.dataset.calendarMonth = dateKey(new Date(Date.UTC(year, month - 2, 1))).slice(0, 7);
+    updateDatePicker(datePicker);
+    return;
+  }
+
+  if (target?.closest('[data-calendar-next]') && datePicker) {
+    const [year, month] = datePicker.dataset.calendarMonth.split('-').map(Number);
+    datePicker.dataset.calendarMonth = dateKey(new Date(Date.UTC(year, month, 1))).slice(0, 7);
+    updateDatePicker(datePicker);
+    return;
+  }
+
+  const selectedDay = target?.closest('[data-calendar-day]');
+  if (selectedDay && datePicker) {
+    datePicker.querySelector('[data-date-value]').value = selectedDay.dataset.calendarDay;
+    datePicker.querySelector('[data-date-label]').textContent = formatDateInput(selectedDay.dataset.calendarDay);
+    datePicker.querySelector('[data-date-trigger]').setAttribute('aria-label', `Выбранная дата: ${formatDateInput(selectedDay.dataset.calendarDay)}`);
+    datePicker.querySelector('[data-date-trigger]').setAttribute('aria-invalid', 'false');
+    datePicker.querySelector('[data-date-error]').hidden = true;
+    delete datePicker.dataset.invalid;
+    closeDatePicker(true);
+    return;
+  }
+
+  if (openDatePicker && !datePicker) closeDatePicker();
+});
+
+document.addEventListener('click', event => {
+  if (openDatePicker && !openDatePicker.contains(event.target)) closeDatePicker();
+});
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && openDatePicker) closeDatePicker(true);
+
+  const focusedDay = event.target.closest?.('[data-calendar-day]');
+  const dayOffsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+  if (!focusedDay || !openDatePicker || !dayOffsets[event.key]) return;
+
+  const nextDate = new Date(parseDateInput(focusedDay.dataset.calendarDay).getTime() + dayOffsets[event.key] * 86_400_000);
+  const nextDateKey = dateKey(nextDate);
+  if (openDatePicker.dataset.minDate && nextDateKey < openDatePicker.dataset.minDate) return;
+
+  event.preventDefault();
+  openDatePicker.dataset.calendarMonth = nextDateKey.slice(0, 7);
+  updateDatePicker(openDatePicker);
+  const nextDay = openDatePicker.querySelector(`[data-calendar-day="${nextDateKey}"]`);
+  if (nextDay && !nextDay.disabled) {
+    openDatePicker.querySelectorAll('.calendar-day').forEach(day => { day.tabIndex = -1; });
+    nextDay.tabIndex = 0;
+    nextDay.focus();
+  }
+});
 
 function toast(message) {
   toastElement.textContent = message;
@@ -48,6 +233,7 @@ function loading(message = 'Загружаем…') {
 }
 
 function releaseInviteQr() {
+  inviteQrRequestId += 1;
   if (inviteQrObjectUrl) {
     URL.revokeObjectURL(inviteQrObjectUrl);
     inviteQrObjectUrl = null;
@@ -67,11 +253,20 @@ function setSignedIn(isSignedIn) {
 
 function openProfile(profile) {
   const dialog = document.createElement('dialog');
-  dialog.className = 'dialog';
+  dialog.className = 'dialog profile-dialog';
   dialog.innerHTML = `<section class="dialog-card">
-    <div class="dialog-heading"><div><p class="eyebrow">Ваш аккаунт</p><h2>Профиль</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
-    <p><strong>Имя:</strong> ${escapeHtml(profile.displayName)}</p>
-    <p><strong>Email:</strong> ${escapeHtml(profile.email)}</p>
+    <div class="dialog-heading">
+      <div class="profile-heading">
+        <span class="profile-avatar" aria-hidden="true">${escapeHtml(initials(profile.displayName))}</span>
+        <div><p class="eyebrow">Ваш аккаунт</p><h2>Профиль</h2></div>
+      </div>
+      <button class="icon-button" type="button" data-close aria-label="Закрыть">×</button>
+    </div>
+    <dl class="profile-details">
+      <div><dt>Имя</dt><dd>${escapeHtml(profile.displayName)}</dd></div>
+      <div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div>
+    </dl>
+    <p class="muted small-copy">Профиль виден только вам. Участники группы видят ваше имя.</p>
   </section>`;
   document.body.append(dialog);
   dialog.showModal();
@@ -140,11 +335,26 @@ function renderAuth(message = '') {
 
 function renderWishlistItem(wishlistItem) {
   const url = safeHttpUrl(wishlistItem.url || '');
-  const comment = wishlistItem.comment ? `<br>${escapeHtml(wishlistItem.comment)}` : '';
-  const sizes = wishlistItem.sizes ? `<br>Размер: ${escapeHtml(wishlistItem.sizes)}` : '';
-  const link = url ? `<br><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a>` : '';
+  const comment = wishlistItem.comment ? `<p>${escapeHtml(wishlistItem.comment)}</p>` : '';
+  const sizes = wishlistItem.sizes ? `<p><span>Размер или цвет:</span> ${escapeHtml(wishlistItem.sizes)}</p>` : '';
+  const link = url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Открыть ссылку ↗</a>` : '';
 
-  return `<div class="small-copy"><strong>${escapeHtml(wishlistItem.name)}</strong>${comment}${sizes}${link}</div>`;
+  return `<article class="wishlist-item-card">
+    <h3>${escapeHtml(wishlistItem.name)}</h3>
+    ${comment}${sizes}${link}
+  </article>`;
+}
+
+function renderWishlistPreview(wishlist) {
+  const items = wishlist.items || [];
+  const itemList = items.length
+    ? `<div class="wishlist-list">${items.map(renderWishlistItem).join('')}</div>`
+    : '<p class="wishlist-empty">Пока нет пожеланий. Нажмите «Добавить пожелания», чтобы заполнить вишлист.</p>';
+  const doNotGift = wishlist.doNotGift
+    ? `<div class="wishlist-avoid"><span>Пожалуйста, не дарите</span><p>${escapeHtml(wishlist.doNotGift)}</p></div>`
+    : '';
+
+  return `${itemList}${doNotGift}`;
 }
 
 async function loadHome() {
@@ -199,12 +409,13 @@ function renderCreate() {
   app.innerHTML = `<button class="back-link" id="home">← Все группы</button><section class="hero create-hero"><div><p class="eyebrow">Начнём праздник</p><h1>Создать группу</h1><p>Задайте правила обмена и поделитесь приглашением с участниками.</p></div></section>
     <form id="create-form" class="panel stack"><label>Название группы<input name="name" required maxlength="100" placeholder="Например, Семья Ивановых"></label>
       <div class="field-grid"><label>Бюджет подарка, ₸<input name="budget" type="number" min="0" step="100" required placeholder="10000"></label><label>Ваше имя<input name="displayName" required maxlength="80" placeholder="Как вас будут видеть"></label>
-      <label>Дата жеребьёвки<input name="drawDate" type="date" min="${todayInput()}" required></label><label>Дата вручения<input name="giftExchangeDate" type="date" min="${todayInput()}" required></label></div>
+      <label>Дата жеребьёвки${renderDatePicker('drawDate', '', todayInput())}</label><label>Дата вручения${renderDatePicker('giftExchangeDate', '', todayInput())}</label></div>
       <div class="button-row"><button class="button button-primary" type="submit">Создать группу</button><button class="button button-quiet" type="button" id="cancel">Отмена</button></div></form>`;
   app.querySelector('#home').addEventListener('click', renderHome);
   app.querySelector('#cancel').addEventListener('click', renderHome);
   app.querySelector('#create-form').addEventListener('submit', async event => {
     event.preventDefault();
+    if (!validateDatePickerForm(event.currentTarget)) return;
     const form = new FormData(event.currentTarget);
     const drawDate = new Date(`${form.get('drawDate')}T12:00:00`).toISOString();
     const giftExchangeDate = new Date(`${form.get('giftExchangeDate')}T12:00:00`).toISOString();
@@ -330,8 +541,8 @@ function renderGroupSettingsPanel(group, summary) {
       <label>Название<input name="name" maxlength="100" required value="${escapeHtml(group.name)}"></label>
       <div class="field-grid">
         <label>Бюджет, ₸<input name="budget" type="number" min="0" step="100" required value="${escapeHtml(group.budget)}"></label>
-        <label>Дата жеребьёвки<input name="drawDate" type="date" required value="${dateInput(group.drawDate)}"></label>
-        <label>Дата вручения<input name="giftExchangeDate" type="date" required value="${dateInput(group.giftExchangeDate)}"></label>
+        <label>Дата жеребьёвки${renderDatePicker('drawDate', dateInput(group.drawDate))}</label>
+        <label>Дата вручения${renderDatePicker('giftExchangeDate', dateInput(group.giftExchangeDate))}</label>
       </div>
       <button class="button button-primary button-small" type="submit">Сохранить настройки</button>
     </form>
@@ -340,12 +551,19 @@ function renderGroupSettingsPanel(group, summary) {
 
 function renderWishlistPanel() {
   return `<section class="panel">
-    <div class="panel-title"><h2>Мой вишлист</h2></div>
-    <form id="wishlist-form" class="stack">
+    <div class="panel-title">
+      <div><h2>Мой вишлист</h2><p class="section-subtitle">Его увидит только тот, кому вы выпадете после жеребьёвки.</p></div>
+      <button id="wishlist-edit-toggle" class="button button-quiet button-small" type="button" disabled>Изменить</button>
+    </div>
+    <div id="wishlist-preview" class="wishlist-preview" aria-live="polite">Загружаем ваш вишлист…</div>
+    <form id="wishlist-form" class="stack" hidden>
       <div id="wishlist-items"></div>
       <button type="button" class="button button-quiet button-small" id="add-wishlist">＋ Добавить пожелание</button>
       <label>Что точно не дарить<textarea name="doNotGift" maxlength="1000" placeholder="Например: сладости, ароматические свечи"></textarea></label>
-      <button class="button button-primary" type="submit">Сохранить вишлист</button>
+      <div class="button-row">
+        <button class="button button-primary" type="submit">Сохранить вишлист</button>
+        <button class="button button-quiet" id="wishlist-cancel" type="button">Отмена</button>
+      </div>
     </form>
   </section>`;
 }
@@ -379,7 +597,7 @@ function renderRecipientCard(summary) {
 
   return `<div id="recipient-panel" class="recipient-card">
     <span class="recipient-gift">🎁</span>
-    <p class="eyebrow">Ваш секретный получатель</p>
+    <p class="eyebrow">Кому вы дарите</p>
     <div class="muted small-copy">${recipientMessage}</div>
   </div>`;
 }
@@ -401,27 +619,69 @@ function renderInviteCodePanel(group) {
   if (!group.isOrganizer) return '';
 
   const localhostQrHint = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-    ? '<p class="muted small-copy">Для сканирования телефоном откройте сайт по IP-адресу компьютера в локальной сети или по опубликованному домену. Адрес localhost доступен только на этом компьютере.</p>'
+    ? '<p class="invite-help">Адрес localhost открывается только на этом компьютере. Чтобы пригласить с телефона, укажите IPv4-адрес компьютера (узнать его можно командой <code>ipconfig</code>); оба устройства должны быть в одной сети. Если ссылка не открывается, проверьте, разрешён ли доступ через брандмауэр Windows к порту 5019.</p>'
     : '';
 
   return `<section class="panel">
+    <div class="panel-title"><h2>Приглашение</h2></div>
     <p class="eyebrow">Код группы</p>
     <p class="invite-code">${escapeHtml(group.inviteCode)}</p>
-    <p class="muted small-copy">Пришлите участникам код или ссылку-приглашение.</p>
+    <p class="muted small-copy">Скопируйте ссылку или покажите QR-код участникам.</p>
     ${localhostQrHint}
+    <label class="invite-base-field">Адрес сайта для приглашения
+      <input id="invite-base-url" type="url" required placeholder="http://192.168.1.25:5019">
+    </label>
+    <a id="invite-link-preview" class="invite-link-preview" target="_blank" rel="noopener noreferrer"></a>
     <div class="invite-qr-wrap">
-      <img id="invite-qr" class="invite-qr" alt="QR-код для приглашения в группу" width="220" height="220">
+      <img id="invite-qr" class="invite-qr" alt="QR-код для приглашения в группу" width="220" height="220" hidden>
       <span id="invite-qr-status" class="muted small-copy">Создаём QR-код…</span>
     </div>
-    <button id="copy-invite" class="button button-quiet button-small" type="button">Скопировать ссылку</button>
+    <button id="copy-invite" class="button button-primary button-small" type="button">Скопировать ссылку</button>
   </section>`;
+}
+
+function buildInviteUrl(baseUrl, inviteCode) {
+  const safeBaseUrl = safeHttpUrl(baseUrl);
+  if (!safeBaseUrl) return '';
+
+  const inviteUrl = new URL(safeBaseUrl);
+  inviteUrl.pathname = '/';
+  inviteUrl.search = '';
+  inviteUrl.hash = '';
+  inviteUrl.searchParams.set('invite', inviteCode);
+  return inviteUrl.href;
+}
+
+async function updateInviteQr(groupId, inviteUrl) {
+  releaseInviteQr();
+  const requestId = inviteQrRequestId;
+  const inviteQr = app.querySelector('#invite-qr');
+  const status = app.querySelector('#invite-qr-status');
+  if (!inviteQr || !status) return;
+
+  inviteQr.hidden = true;
+  status.hidden = false;
+  status.classList.remove('invite-qr-error');
+  status.textContent = 'Создаём QR-код…';
+
+  try {
+    const image = await api.inviteQr(groupId, inviteUrl);
+    if (!inviteQr.isConnected || requestId !== inviteQrRequestId) return;
+    inviteQrObjectUrl = URL.createObjectURL(image);
+    inviteQr.src = inviteQrObjectUrl;
+    inviteQr.hidden = false;
+    status.hidden = true;
+  } catch (error) {
+    if (!inviteQr.isConnected || requestId !== inviteQrRequestId) return;
+    status.textContent = `Не удалось создать QR-код: ${error.message}`;
+    status.classList.add('invite-qr-error');
+  }
 }
 
 function renderGroup() {
   releaseInviteQr();
   const group = activeGroup;
   const summary = group.summary || {};
-  const inviteUrl = `${location.origin}/?invite=${encodeURIComponent(group.inviteCode)}`;
   const members = group.members || [];
   const memberOptions = members.map(groupMember => `
     <option value="${escapeHtml(groupMember.id)}">${escapeHtml(groupMember.displayName)}</option>`).join('');
@@ -446,23 +706,58 @@ function renderGroup() {
 
   app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
   app.querySelectorAll('[data-copy-invite], #copy-invite').forEach(button => button.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(inviteUrl); toast('Ссылка скопирована.'); }
-    catch { toast(`Ссылка-приглашение: ${inviteUrl}`); }
+      const inviteLink = app.querySelector('#invite-link-preview')?.href;
+      if (!inviteLink) {
+        toast('Сначала укажите корректный адрес сайта.');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(inviteLink);
+        toast('Ссылка скопирована.');
+      } catch {
+        toast(`Ссылка-приглашение: ${inviteLink}`);
+      }
+      button.closest('details')?.removeAttribute('open');
   }));
-  const inviteQr = app.querySelector('#invite-qr');
-  if (inviteQr) {
-    api.inviteQr(group.id, inviteUrl).then(image => {
-      if (!inviteQr.isConnected) return;
-      inviteQrObjectUrl = URL.createObjectURL(image);
-      inviteQr.src = inviteQrObjectUrl;
-      app.querySelector('#invite-qr-status').remove();
-    }).catch(error => {
-      if (!inviteQr.isConnected) return;
-      inviteQr.remove();
-      const status = app.querySelector('#invite-qr-status');
-      status.textContent = `Не удалось создать QR-код: ${error.message}`;
-      status.classList.add('invite-qr-error');
-    });
+    const inviteBaseInput = app.querySelector('#invite-base-url');
+    const inviteLinkPreview = app.querySelector('#invite-link-preview');
+    if (inviteBaseInput && inviteLinkPreview) {
+      inviteBaseInput.value = inviteBaseUrl;
+      const updateInvite = () => {
+        const inviteLink = buildInviteUrl(inviteBaseInput.value.trim(), group.inviteCode);
+        if (!inviteLink) {
+          inviteLinkPreview.removeAttribute('href');
+          inviteLinkPreview.textContent = 'Введите полный адрес, начинающийся с http:// или https://';
+          inviteLinkPreview.classList.add('invite-link-error');
+          app.querySelector('#copy-invite').disabled = true;
+          app.querySelectorAll('[data-copy-invite]').forEach(button => { button.disabled = true; });
+          releaseInviteQr();
+          const status = app.querySelector('#invite-qr-status');
+          if (status) {
+            status.hidden = false;
+            status.textContent = 'Укажите корректный адрес, чтобы создать QR-код.';
+          }
+          return;
+        }
+
+        inviteBaseUrl = new URL(inviteLink).origin;
+        inviteBaseInput.value = inviteBaseUrl;
+        inviteLinkPreview.href = inviteLink;
+        inviteLinkPreview.textContent = inviteLink;
+        inviteLinkPreview.classList.remove('invite-link-error');
+        app.querySelector('#copy-invite').disabled = false;
+        app.querySelectorAll('[data-copy-invite]').forEach(button => { button.disabled = false; });
+        updateInviteQr(group.id, inviteLink);
+      };
+
+      inviteBaseInput.addEventListener('change', updateInvite);
+      inviteBaseInput.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          updateInvite();
+        }
+      });
+      updateInvite();
   }
   app.querySelector('#change-budget')?.addEventListener('click', () => {
     const budgetField = app.querySelector('#group-settings input[name="budget"]');
@@ -534,6 +829,7 @@ function renderGroup() {
   }));
   app.querySelector('#group-settings')?.addEventListener('submit', async event => {
     event.preventDefault();
+    if (!validateDatePickerForm(event.currentTarget)) return;
     const form = new FormData(event.currentTarget);
     try {
       const submitButton = event.currentTarget.querySelector('button[type="submit"]');
@@ -585,11 +881,12 @@ function renderGroup() {
 function setupWishlist() {
   const list = app.querySelector('#wishlist-items');
   const wishlistForm = app.querySelector('#wishlist-form');
-  const setFormDisabled = disabled => {
-    wishlistForm.querySelectorAll('input, textarea, button').forEach(control => {
-      control.disabled = disabled;
-    });
-  };
+  const wishlistPreview = app.querySelector('#wishlist-preview');
+  const editButton = app.querySelector('#wishlist-edit-toggle');
+  let savedWishlist = { items: [], doNotGift: '' };
+  const setFormDisabled = disabled => wishlistForm.querySelectorAll('input, textarea, button').forEach(control => {
+    control.disabled = disabled;
+  });
   const addWishlistItem = (wishlistItem = {}) => {
     const wishlistRow = document.createElement('div');
     wishlistRow.className = 'wishlist-row';
@@ -601,17 +898,36 @@ function setupWishlist() {
     wishlistRow.querySelector('.remove-item').addEventListener('click', () => wishlistRow.remove());
     list.append(wishlistRow);
   };
-  setFormDisabled(true);
-  list.textContent = 'Загружаем вишлист…';
-  app.querySelector('#add-wishlist').addEventListener('click', () => addWishlistItem());
-  api.getWishlist(activeGroup.id).then(savedWishlist => {
+  const fillWishlistForm = wishlist => {
     list.replaceChildren();
-    if (savedWishlist.items.length) savedWishlist.items.forEach(addWishlistItem);
+    if (wishlist.items.length) wishlist.items.forEach(addWishlistItem);
     else addWishlistItem();
-    wishlistForm.elements.doNotGift.value = savedWishlist.doNotGift || '';
+    wishlistForm.elements.doNotGift.value = wishlist.doNotGift || '';
+  };
+  const closeEditor = () => {
+    fillWishlistForm(savedWishlist);
+    wishlistForm.hidden = true;
+    editButton.disabled = false;
+    editButton.textContent = savedWishlist.items.length || savedWishlist.doNotGift ? 'Изменить' : 'Добавить пожелания';
+  };
+
+  setFormDisabled(true);
+  app.querySelector('#add-wishlist').addEventListener('click', () => addWishlistItem());
+  editButton.addEventListener('click', () => {
+    wishlistForm.hidden = false;
+    editButton.disabled = true;
+    wishlistForm.querySelector('[name="itemName"]')?.focus();
+  });
+  app.querySelector('#wishlist-cancel').addEventListener('click', closeEditor);
+  api.getWishlist(activeGroup.id).then(loadedWishlist => {
+    savedWishlist = { items: loadedWishlist.items || [], doNotGift: loadedWishlist.doNotGift || '' };
+    fillWishlistForm(savedWishlist);
+    wishlistPreview.innerHTML = renderWishlistPreview(savedWishlist);
+    editButton.disabled = false;
+    editButton.textContent = savedWishlist.items.length || savedWishlist.doNotGift ? 'Изменить' : 'Добавить пожелания';
     setFormDisabled(false);
   }).catch(error => {
-    list.innerHTML = `<p class="muted small-copy">Не удалось загрузить вишлист: ${escapeHtml(error.message)}</p>`;
+    wishlistPreview.textContent = `Не удалось загрузить вишлист: ${error.message}`;
   });
   wishlistForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -622,6 +938,9 @@ function setupWishlist() {
       const submitButton = event.currentTarget.querySelector('button[type="submit"]');
       await runButtonAction(submitButton, async () => {
         await api.wishlist(activeGroup.id, { doNotGift, items: wishlistItems });
+        savedWishlist = { items: wishlistItems, doNotGift };
+        wishlistPreview.innerHTML = renderWishlistPreview(savedWishlist);
+        closeEditor();
         toast('Вишлист сохранён.');
       });
     }
@@ -644,8 +963,9 @@ async function loadRecipient() {
   if (activeGroup.summary?.status === 'waiting') return;
   try {
     const recipient = await api.recipient(activeGroup.id);
-    panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" class="recipient-avatar">` : ''}
-      ${recipient.doNotGift ? `<div class="divider"></div><p><strong>Не дарить:</strong> ${escapeHtml(recipient.doNotGift)}</p>` : ''}<div class="divider"></div><p class="eyebrow">Вишлист</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Пока без пожеланий.</span>'}</div>`;
+    panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш получатель</p><h2>${escapeHtml(recipient.displayName)}</h2>${recipient.avatarUrl ? `<img src="${escapeHtml(recipient.avatarUrl)}" alt="" width="52" height="52" class="recipient-avatar">` : ''}
+      ${recipient.doNotGift ? `<div class="wishlist-avoid"><span>Пожалуйста, не дарите</span><p>${escapeHtml(recipient.doNotGift)}</p></div>` : ''}
+      <div class="divider"></div><p class="eyebrow">Его пожелания</p><div class="wishlist-list">${recipient.wishlist.length ? recipient.wishlist.map(renderWishlistItem).join('') : '<span class="muted small-copy">Участник пока не добавил пожеланий.</span>'}</div>`;
   } catch (error) { panel.innerHTML = `<span class="recipient-gift">🎁</span><p class="eyebrow">Ваш секретный получатель</p><p class="muted small-copy">${escapeHtml(error.message)}</p>`; }
 }
 

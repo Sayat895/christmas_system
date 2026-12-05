@@ -27,6 +27,30 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
+    public async Task NotifyExchangeReminder_ReturnsFalseWhenBotReturnsAnError()
+    {
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(
+            (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
+        var notificationClient = CreateNotificationClient(httpClient, "https://bot.example/notify");
+
+        var wasDelivered = await notificationClient.NotifyExchangeReminder(Guid.NewGuid());
+
+        Assert.False(wasDelivered);
+    }
+
+    [Fact]
+    public async Task NotifyExchangeReminder_ReturnsTrueWhenBotAcceptsTheRequest()
+    {
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(
+            (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK))));
+        var notificationClient = CreateNotificationClient(httpClient, "https://bot.example/notify");
+
+        var wasDelivered = await notificationClient.NotifyExchangeReminder(Guid.NewGuid());
+
+        Assert.True(wasDelivered);
+    }
+
+    [Fact]
     public async Task NotifyDrawCompleted_SkipsAnInvalidEndpoint()
     {
         var handler = new StubHttpMessageHandler(
