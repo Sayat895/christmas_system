@@ -2,6 +2,7 @@ using Santa.Api;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -12,7 +13,11 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton<SecretSantaDrawService>();
 builder.Services.AddScoped<SantaGroupService>();
+builder.Services.AddScoped<AppNotificationService>();
+builder.Services.AddScoped<AccountDeletionService>();
+builder.Services.AddScoped<EmailOutboxService>();
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
 builder.Services.AddHttpClient<INotificationClient, PythonNotificationClient>(httpClient =>
     httpClient.Timeout = TimeSpan.FromSeconds(5));
@@ -29,6 +34,27 @@ var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSigningKey))
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                if (!Guid.TryParse(
+                    context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier),
+                    out var userId))
+                {
+                    context.Fail("Токен не связан с аккаунтом.");
+                    return;
+                }
+
+                var santaDbContext = context.HttpContext.RequestServices.GetRequiredService<SantaDbContext>();
+                var accountExists = await santaDbContext.UserAccounts
+                    .AnyAsync(account => account.Id == userId, context.HttpContext.RequestAborted);
+                if (!accountExists)
+                {
+                    context.Fail("Аккаунт удалён.");
+                }
+            }
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -69,6 +95,10 @@ builder.Services.AddDbContext<SantaDbContext>(options =>
 builder.Services.AddHostedService<SantaScheduler>();
 
 var app = builder.Build();
+if (!app.Services.GetRequiredService<IEmailSender>().IsConfigured)
+{
+    app.Logger.LogWarning("SMTP is not configured; email notifications will remain queued.");
+}
 
 using (var scope = app.Services.CreateScope())
 {

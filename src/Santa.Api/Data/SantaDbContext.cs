@@ -10,6 +10,8 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
     public DbSet<DrawExclusion> DrawExclusions => Set<DrawExclusion>();
     public DbSet<DrawAssignment> DrawAssignments => Set<DrawAssignment>();
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<AppNotification> AppNotifications => Set<AppNotification>();
+    public DbSet<EmailOutboxMessage> EmailOutboxMessages => Set<EmailOutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -23,6 +25,23 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
         modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.RecipientId }).IsUnique();
         modelBuilder.Entity<DrawExclusion>().HasIndex(pair => new { pair.GroupId, pair.GiverId, pair.RecipientId }).IsUnique();
         modelBuilder.Entity<SantaGroup>().Property(group => group.Budget).HasPrecision(10, 2);
+        modelBuilder.Entity<AppNotification>().Property(notification => notification.GroupName).HasMaxLength(100);
+        modelBuilder.Entity<AppNotification>().Property(notification => notification.Type).HasMaxLength(40);
+        modelBuilder.Entity<AppNotification>().Property(notification => notification.Title).HasMaxLength(160);
+        modelBuilder.Entity<AppNotification>().Property(notification => notification.Message).HasMaxLength(1_000);
+        modelBuilder.Entity<AppNotification>().Property(notification => notification.DeduplicationKey).HasMaxLength(200);
+        modelBuilder.Entity<AppNotification>().HasIndex(notification => notification.DeduplicationKey).IsUnique();
+        modelBuilder.Entity<AppNotification>().HasIndex(notification => new { notification.UserId, notification.CreatedAtUtc });
+        modelBuilder.Entity<AppNotification>()
+            .HasOne<UserAccount>()
+            .WithMany()
+            .HasForeignKey(notification => notification.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<EmailOutboxMessage>().Property(message => message.RecipientEmail).HasMaxLength(254);
+        modelBuilder.Entity<EmailOutboxMessage>().Property(message => message.Subject).HasMaxLength(200);
+        modelBuilder.Entity<EmailOutboxMessage>().Property(message => message.LastError).HasMaxLength(1_000);
+        modelBuilder.Entity<EmailOutboxMessage>().HasIndex(message => message.NotificationId).IsUnique();
+        modelBuilder.Entity<EmailOutboxMessage>().HasIndex(message => new { message.SentAtUtc, message.NextAttemptAtUtc });
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Members).WithOne().HasForeignKey(member => member.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Exclusions).WithOne().HasForeignKey(exclusion => exclusion.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<GroupMember>().HasMany(member => member.Wishlist).WithOne().HasForeignKey(item => item.GroupMemberId).OnDelete(DeleteBehavior.Cascade);

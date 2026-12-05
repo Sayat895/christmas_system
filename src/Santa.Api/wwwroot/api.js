@@ -72,6 +72,16 @@ export const api = {
     body: JSON.stringify(loginRequest)
   }),
   me: () => request('/api/auth/me'),
+  accountDeletionImpact: () => request('/api/auth/me/deletion-impact'),
+  deleteAccount: requestBody => request('/api/auth/me', {
+    method: 'DELETE',
+    body: JSON.stringify(requestBody)
+  }),
+  notifications: () => request('/api/notifications'),
+  unreadNotificationCount: () => request('/api/notifications/unread-count'),
+  markNotificationRead: notificationId => request(`/api/notifications/${notificationId}/read`, {
+    method: 'PUT'
+  }),
   groups: () => request('/api/groups'),
   inviteQr: (groupId, url) => request(
     `/api/groups/${groupId}/invite-qr?url=${encodeURIComponent(url)}`,
