@@ -17,10 +17,10 @@ builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserA
 builder.Services.AddHttpClient<INotificationClient, PythonNotificationClient>(httpClient =>
     httpClient.Timeout = TimeSpan.FromSeconds(5));
 
-var jwtSigningKey = builder.Configuration["Jwt:SigningKey"];
+var jwtSigningKey = builder.Configuration["JWT_SIGNING_KEY"] ?? builder.Configuration["Jwt:SigningKey"];
 if (string.IsNullOrWhiteSpace(jwtSigningKey) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
 {
-    throw new InvalidOperationException("Задайте Jwt:SigningKey длиной не менее 32 байт.");
+    throw new InvalidOperationException("Задайте JWT_SIGNING_KEY длиной не менее 32 байт.");
 }
 
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "Santa.Api";

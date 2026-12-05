@@ -7,7 +7,7 @@ services:
       MYSQL_ROOT_PASSWORD: santa-local-pass
       MYSQL_DATABASE: secret_santa
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - santa-mysql-data:/var/lib/mysql
     healthcheck:
@@ -31,7 +31,7 @@ services:
       ConnectionStrings__Santa: Server=mysql;Port=3306;Database=secret_santa;User=root;Password=santa-local-pass
       Jwt__Issuer: Santa.Api
       Jwt__Audience: Santa.Web
-      Jwt__SigningKey: ${JWT_SIGNING_KEY:-local-development-only-key-change-before-deploy-2026}
+      JWT_SIGNING_KEY: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY before starting Compose}"
       Notifications__Url: ${NOTIFICATIONS_URL:-}
       Notifications__Secret: ${NOTIFICATIONS_SECRET:-}
     ports:

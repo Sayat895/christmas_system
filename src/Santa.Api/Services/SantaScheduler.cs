@@ -122,9 +122,11 @@ public sealed class SantaScheduler(
 
         foreach (var group in reminderGroups)
         {
-            group.ReminderSent = true;
-            await santaDbContext.SaveChangesAsync(cancellationToken);
-            await notificationClient.NotifyExchangeReminder(group.Id, cancellationToken);
+            if (await notificationClient.NotifyExchangeReminder(group.Id, cancellationToken))
+            {
+                group.ReminderSent = true;
+                await santaDbContext.SaveChangesAsync(cancellationToken);
+            }
         }
     }
 }
