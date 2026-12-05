@@ -6,6 +6,7 @@ const toastElement = document.querySelector('#toast');
 let groupSummaries = [];
 let activeGroup = null;
 let toastTimer;
+let inviteQrObjectUrl = null;
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const formatDate = value => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
@@ -46,10 +47,80 @@ function loading(message = 'Загружаем…') {
   app.innerHTML = `<div class="loading-card"><span class="spinner"></span><p>${escapeHtml(message)}</p></div>`;
 }
 
+function releaseInviteQr() {
+  if (inviteQrObjectUrl) {
+    URL.revokeObjectURL(inviteQrObjectUrl);
+    inviteQrObjectUrl = null;
+  }
+}
+
 function statusLabel(status) {
   if (status === 'waiting') return ['Ждём жеребьёвку', 'waiting'];
   if (status === 'completed') return ['Обмен завершён', ''];
   return ['Жеребьёвка прошла', ''];
+}
+
+function setSignedIn(isSignedIn) {
+  document.querySelector('#logout').hidden = !isSignedIn;
+}
+
+function renderAuth(message = '') {
+  releaseInviteQr();
+  setSignedIn(false);
+  app.innerHTML = `<section class="auth-card panel stack">
+    <p class="eyebrow">Добро пожаловать</p>
+    <h1 id="auth-title">Войти в Тайного Санту</h1>
+    <p class="muted">Войдите или создайте аккаунт, чтобы открыть свои группы.</p>
+    <form id="auth-form" class="stack">
+      <label id="auth-name-label" hidden>Ваше имя<input name="displayName" minlength="2" maxlength="80" autocomplete="name"></label>
+      <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com"></label>
+      <label>Пароль<input name="password" type="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
+      <p id="auth-error" class="auth-error" role="alert">${escapeHtml(message)}</p>
+      <button class="button button-primary" id="auth-submit" type="submit">Войти</button>
+    </form>
+    <button class="auth-switch" id="auth-switch" type="button">Нет аккаунта? Зарегистрироваться</button>
+  </section>`;
+
+  const form = app.querySelector('#auth-form');
+  const nameLabel = app.querySelector('#auth-name-label');
+  const passwordInput = form.elements.password;
+  const title = app.querySelector('#auth-title');
+  const submit = app.querySelector('#auth-submit');
+  const switchButton = app.querySelector('#auth-switch');
+  let isRegistering = false;
+
+  switchButton.addEventListener('click', () => {
+    isRegistering = !isRegistering;
+    nameLabel.hidden = !isRegistering;
+    nameLabel.querySelector('input').required = isRegistering;
+    passwordInput.autocomplete = isRegistering ? 'new-password' : 'current-password';
+    title.textContent = isRegistering ? 'Создать аккаунт' : 'Войти в Тайного Санту';
+    submit.textContent = isRegistering ? 'Зарегистрироваться' : 'Войти';
+    switchButton.textContent = isRegistering ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться';
+    app.querySelector('#auth-error').textContent = '';
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const formData = new FormData(form);
+    const credentials = {
+      email: String(formData.get('email')).trim(),
+      password: String(formData.get('password'))
+    };
+    if (isRegistering) credentials.displayName = String(formData.get('displayName')).trim();
+
+    submit.disabled = true;
+    app.querySelector('#auth-error').textContent = '';
+    try {
+      const result = isRegistering ? await api.register(credentials) : await api.login(credentials);
+      saveConnection(connectionSettings().baseUrl, result.accessToken);
+      await loadHome();
+    } catch (error) {
+      app.querySelector('#auth-error').textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
 }
 
 function renderWishlistItem(wishlistItem) {
@@ -62,6 +133,12 @@ function renderWishlistItem(wishlistItem) {
 }
 
 async function loadHome() {
+  releaseInviteQr();
+  if (!connectionSettings().token) {
+    renderAuth();
+    return;
+  }
+  setSignedIn(true);
   loading('Загружаем ваши группы…');
   try {
     groupSummaries = await api.groups();
@@ -69,6 +146,11 @@ async function loadHome() {
     const inviteCode = new URLSearchParams(location.search).get('invite');
     if (inviteCode) openJoin(inviteCode);
   } catch (error) {
+    if (error.status === 401) {
+      saveConnection(connectionSettings().baseUrl, '');
+      renderAuth(error.message);
+      return;
+    }
     app.innerHTML = `<section class="connection-state"><div class="connection-copy"><p class="eyebrow">Тайный Санта</p><h1>Не удалось загрузить ваши группы.</h1><p>${escapeHtml(error.message)}</p><div class="button-row"><button class="button button-primary" id="settings-from-error">Настройки подключения</button><button class="button button-light" id="retry">Попробовать снова</button></div></div><div class="connection-scene" aria-hidden="true"><div class="scene-star">✦</div><div class="scene-tree"><span>●</span><span>●</span><span>●</span></div><div class="scene-gift">🎁</div><div class="scene-snow scene-snow-one">✳</div><div class="scene-snow scene-snow-two">✦</div></div></section>`;
     app.querySelector('#retry').addEventListener('click', loadHome);
     app.querySelector('#settings-from-error').addEventListener('click', () => document.querySelector('#settings-open').click());
@@ -78,6 +160,7 @@ async function loadHome() {
 }
 
 function renderHome() {
+  releaseInviteQr();
   const groupCards = groupSummaries.map(groupSummary => {
     const [label, style] = statusLabel(groupSummary.status);
     return `<button class="group-card" data-group="${escapeHtml(groupSummary.id)}" aria-label="Открыть группу ${escapeHtml(groupSummary.name)}">
@@ -303,10 +386,16 @@ function renderInviteCodePanel(group) {
     <p class="eyebrow">Код группы</p>
     <p class="invite-code">${escapeHtml(group.inviteCode)}</p>
     <p class="muted small-copy">Пришлите участникам код или ссылку-приглашение.</p>
+    <div class="invite-qr-wrap">
+      <img id="invite-qr" class="invite-qr" alt="QR-код для приглашения в группу" width="220" height="220">
+      <span id="invite-qr-status" class="muted small-copy">Создаём QR-код…</span>
+    </div>
+    <button id="copy-invite" class="button button-quiet button-small" type="button">Скопировать ссылку</button>
   </section>`;
 }
 
 function renderGroup() {
+  releaseInviteQr();
   const group = activeGroup;
   const summary = group.summary || {};
   const inviteUrl = `${location.origin}/?invite=${encodeURIComponent(group.inviteCode)}`;
@@ -333,10 +422,25 @@ function renderGroup() {
     </div>`;
 
   app.querySelector('#home').addEventListener('click', () => { history.replaceState(null, '', '/'); renderHome(); });
-  app.querySelector('#copy-invite').addEventListener('click', async () => {
+  app.querySelector('#copy-invite')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(inviteUrl); toast('Ссылка скопирована.'); }
-    catch { toast(`Код приглашения: ${group.inviteCode}`); }
+    catch { toast(`Ссылка-приглашение: ${inviteUrl}`); }
   });
+  const inviteQr = app.querySelector('#invite-qr');
+  if (inviteQr) {
+    api.inviteQr(group.id, inviteUrl).then(image => {
+      if (!inviteQr.isConnected) return;
+      inviteQrObjectUrl = URL.createObjectURL(image);
+      inviteQr.src = inviteQrObjectUrl;
+      app.querySelector('#invite-qr-status').remove();
+    }).catch(error => {
+      if (!inviteQr.isConnected) return;
+      inviteQr.remove();
+      const status = app.querySelector('#invite-qr-status');
+      status.textContent = `Не удалось создать QR-код: ${error.message}`;
+      status.classList.add('invite-qr-error');
+    });
+  }
   app.querySelector('#change-budget')?.addEventListener('click', () => {
     const budgetField = app.querySelector('#group-settings input[name="budget"]');
     budgetField?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -514,6 +618,10 @@ document.querySelector('#settings-open').addEventListener('click', () => {
   form.elements.baseUrl.value = settings.baseUrl;
   form.elements.token.value = settings.token;
   settingsDialog.showModal();
+});
+document.querySelector('#logout').addEventListener('click', () => {
+  saveConnection(connectionSettings().baseUrl, '');
+  renderAuth('Вы вышли из аккаунта.');
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => settingsDialog.close()));
 document.querySelector('#settings-form').addEventListener('submit', event => {

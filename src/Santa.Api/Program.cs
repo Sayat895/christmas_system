@@ -1,4 +1,8 @@
 using Santa.Api;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
@@ -8,8 +12,37 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton<SecretSantaDrawService>();
 builder.Services.AddScoped<SantaGroupService>();
+builder.Services.AddScoped<AuthService>();
+builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
 builder.Services.AddHttpClient<INotificationClient, PythonNotificationClient>(httpClient =>
     httpClient.Timeout = TimeSpan.FromSeconds(5));
+
+var jwtSigningKey = builder.Configuration["Jwt:SigningKey"];
+if (string.IsNullOrWhiteSpace(jwtSigningKey) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
+{
+    throw new InvalidOperationException("Задайте Jwt:SigningKey длиной не менее 32 байт.");
+}
+
+var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "Santa.Api";
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "Santa.Web";
+var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSigningKey));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtIssuer,
+            ValidateAudience = true,
+            ValidAudience = jwtAudience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+    });
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton(new JwtTokenService(signingKey, jwtIssuer, jwtAudience));
 
 var frontendOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
@@ -36,6 +69,13 @@ builder.Services.AddDbContext<SantaDbContext>(options =>
 builder.Services.AddHostedService<SantaScheduler>();
 
 var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
+    dbContext.Database.Migrate();
+}
+
 app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {
@@ -46,6 +86,7 @@ if (app.Environment.IsDevelopment())
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors("frontend");
+app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();

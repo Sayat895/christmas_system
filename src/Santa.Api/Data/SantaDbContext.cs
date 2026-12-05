@@ -9,10 +9,15 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
     public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
     public DbSet<DrawExclusion> DrawExclusions => Set<DrawExclusion>();
     public DbSet<DrawAssignment> DrawAssignments => Set<DrawAssignment>();
+    public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<SantaGroup>().HasIndex(group => group.InviteCode).IsUnique();
+        modelBuilder.Entity<UserAccount>().HasIndex(user => user.Email).IsUnique();
+        modelBuilder.Entity<UserAccount>().Property(user => user.Email).HasMaxLength(254);
+        modelBuilder.Entity<UserAccount>().Property(user => user.DisplayName).HasMaxLength(80);
+        modelBuilder.Entity<UserAccount>().Property(user => user.PasswordHash).HasMaxLength(512);
         modelBuilder.Entity<GroupMember>().HasIndex(member => new { member.GroupId, member.UserId }).IsUnique();
         modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.GiverId }).IsUnique();
         modelBuilder.Entity<DrawAssignment>().HasIndex(pair => new { pair.GroupId, pair.RecipientId }).IsUnique();
