@@ -1,181 +1,156 @@
-const API_BASE_STORAGE_KEY = 'santa.apiBase';
-const ACCESS_TOKEN_STORAGE_KEY = 'santa.authToken';
+﻿const API_BASE_KEY = 'santa.apiBase';
+const ACCESS_TOKEN_KEY = 'santa.authToken';
 
 const isLoopbackHost = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
 function resolveApiBaseUrl() {
-  const configuredBaseUrl = localStorage.getItem(API_BASE_STORAGE_KEY);
-  if (!configuredBaseUrl) return window.location.origin;
+  const configuredApiBase = localStorage.getItem(API_BASE_KEY);
+  if (!configuredApiBase) return window.location.origin;
 
+  let configuredHost;
   try {
-    const configuredHost = new URL(configuredBaseUrl, window.location.origin).hostname;
-    // Сбрасываем сохранённый localhost, если пользователь открыл опубликованный сайт или LAN-адрес с телефона.
-    if (isLoopbackHost(configuredHost) && !isLoopbackHost(window.location.hostname)) {
-      localStorage.removeItem(API_BASE_STORAGE_KEY);
-      return window.location.origin;
-    }
+    configuredHost = new URL(configuredApiBase, window.location.origin).hostname;
   } catch {
-    // Оставляем введённое значение, чтобы пользователь увидел понятную ошибку подключения.
+    return configuredApiBase.replace(/\/$/, '');
   }
 
-  return configuredBaseUrl.replace(/\/$/, '');
+  if (isLoopbackHost(configuredHost) && !isLoopbackHost(window.location.hostname)) {
+    localStorage.removeItem(API_BASE_KEY);
+    return window.location.origin;
+  }
+
+  return configuredApiBase.replace(/\/$/, '');
 }
 
-function extractProblemMessage(problem, status, method, path) {
-  const firstValidationError = problem?.errors
-    ? Object.values(problem.errors).flat()[0]
-    : null;
-
-  if (status === 401) {
-    return problem?.detail || 'Сессия истекла. Войдите снова.';
-  }
-  if (status === 403) {
-    return problem?.detail || 'У вас нет доступа к этому действию.';
-  }
-  if (status === 404) {
-    const baseMessage = problem?.detail || problem?.title || 'Ресурс не найден.';
-    return `${baseMessage}`;
-  }
-
-  return problem?.detail || firstValidationError || problem?.message || problem?.title || `Ошибка сервера (${status}, ${method} ${path}).`;
-}
-
-export async function apiRequest(path, options = {}) {
+export async function request(path, options = {}) {
   const { accept, responseType, ...fetchOptions } = options;
   const headers = new Headers(fetchOptions.headers || {});
   headers.set('Accept', accept || 'application/json');
-
-  if (fetchOptions.body !== undefined) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  const accessToken = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`);
-  }
+  if (fetchOptions.body !== undefined) headers.set('Content-Type', 'application/json');
+  const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
 
   let response;
   try {
     response = await fetch(`${resolveApiBaseUrl()}${path}`, { ...fetchOptions, headers });
   } catch {
-    throw new Error('Не удалось связаться с сервером. Проверьте подключение к сети и адрес API.');
+    throw new Error('Не удалось связаться с сервером. Проверьте адрес API и подключение к сети.');
   }
 
   if (!response.ok) {
-    let problem = null;
-    try {
-      problem = await response.json();
-    } catch {
-      // Пустое или не-JSON тело ошибки обрабатывается стандартным сообщением по HTTP-коду.
+    let problem;
+    try { problem = await response.json(); } catch { /* Ответ может быть без тела. */ }
+    const validationMessage = problem?.errors
+      ? Object.values(problem.errors).flat()[0]
+      : null;
+    if (response.status === 401) {
+      const error = new Error(problem?.detail || 'Сессия истекла. Войдите снова.');
+      error.status = response.status;
+      throw error;
+    }
+    if (response.status === 403) throw new Error(problem?.detail || 'У вас нет доступа к этому действию.');
+    if (response.status === 404) {
+      const requestMethod = options.method || 'GET';
+      const errorMessage = problem?.detail || problem?.title || 'Ресурс не найден.';
+      throw new Error(`${errorMessage} Запрос: ${requestMethod} ${path}.`);
     }
 
-    const method = fetchOptions.method || 'GET';
-    const error = new Error(extractProblemMessage(problem, response.status, method, path));
-    error.status = response.status;
-    throw error;
+    throw new Error(problem?.detail || validationMessage || problem?.message || problem?.title || `Ошибка сервера (${response.status}).`);
   }
-
   if (response.status === 204) return null;
   if (responseType === 'blob') return response.blob();
   return response.json();
 }
 
-export const santaApi = {
-  register: credentials => apiRequest('/api/auth/register', {
+export const api = {
+  register: registerRequest => request('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify(credentials)
+    body: JSON.stringify(registerRequest)
   }),
-  login: credentials => apiRequest('/api/auth/login', {
+  login: loginRequest => request('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify(credentials)
+    body: JSON.stringify(loginRequest)
   }),
-  getProfile: () => apiRequest('/api/auth/me'),
-  updateProfile: profile => apiRequest('/api/auth/me', {
+  me: () => request('/api/auth/me'),
+  updateProfile: profile => request('/api/auth/me', {
     method: 'PUT',
     body: JSON.stringify(profile)
   }),
-  getDeletionImpact: () => apiRequest('/api/auth/me/deletion-impact'),
-  deleteAccount: payload => apiRequest('/api/auth/me', {
-    method: 'DELETE',
-    body: JSON.stringify(payload)
+  telegramLinkCode: () => request('/api/auth/telegram/link-code', {
+    method: 'POST'
   }),
-
-  listNotifications: () => apiRequest('/api/notifications'),
-  getUnreadNotificationCount: () => apiRequest('/api/notifications/unread-count'),
-  markNotificationRead: notificationId => apiRequest(`/api/notifications/${notificationId}/read`, {
+  telegramUnlink: () => request('/api/auth/telegram', {
+    method: 'DELETE'
+  }),
+  accountDeletionImpact: () => request('/api/auth/me/deletion-impact'),
+  deleteAccount: requestBody => request('/api/auth/me', {
+    method: 'DELETE',
+    body: JSON.stringify(requestBody)
+  }),
+  notifications: () => request('/api/notifications'),
+  unreadNotificationCount: () => request('/api/notifications/unread-count'),
+  sendTestEmail: () => request('/api/notifications/test-email', { method: 'POST' }),
+  markNotificationRead: notificationId => request(`/api/notifications/${notificationId}/read`, {
     method: 'PUT'
   }),
-  sendTestEmail: () => apiRequest('/api/notifications/test-email', { method: 'POST' }),
-
-  listGroups: () => apiRequest('/api/groups'),
-  getGroupDetails: groupId => apiRequest(`/api/groups/${groupId}`),
-  createGroup: payload => apiRequest('/api/groups', {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  }),
-  updateGroup: (groupId, payload) => apiRequest(`/api/groups/${groupId}`, {
-    method: 'PUT',
-    body: JSON.stringify(payload)
-  }),
-  deleteGroup: groupId => apiRequest(`/api/groups/${groupId}`, { method: 'DELETE' }),
-  leaveGroup: groupId => apiRequest(`/api/groups/${groupId}/membership`, { method: 'DELETE' }),
-  joinGroup: payload => apiRequest('/api/groups/join', {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  }),
-  fetchInviteQr: (groupId, inviteUrl) => apiRequest(
-    `/api/groups/${groupId}/invite-qr?url=${encodeURIComponent(inviteUrl)}`,
+  groups: () => request('/api/groups'),
+  inviteQr: (groupId, url) => request(
+    `/api/groups/${groupId}/invite-qr?url=${encodeURIComponent(url)}`,
     { accept: 'image/svg+xml', responseType: 'blob' }
   ),
-  runDraw: groupId => apiRequest(`/api/groups/${groupId}/draw`, { method: 'POST' }),
-  getRecipient: groupId => apiRequest(`/api/groups/${groupId}/recipient`),
-
-  listChatConversations: groupId => apiRequest(`/api/groups/${groupId}/chat`),
-  listChatMessages: (groupId, assignmentId) => apiRequest(`/api/groups/${groupId}/chat/${assignmentId}/messages`),
-  sendChatMessage: (groupId, assignmentId, text) => apiRequest(`/api/groups/${groupId}/chat/${assignmentId}/messages`, {
+  createGroup: createGroupRequest => request('/api/groups', {
+    method: 'POST',
+    body: JSON.stringify(createGroupRequest)
+  }),
+  updateGroup: (groupId, updateGroupRequest) => request(`/api/groups/${groupId}`, {
+    method: 'PUT',
+    body: JSON.stringify(updateGroupRequest)
+  }),
+  deleteGroup: groupId => request(`/api/groups/${groupId}`, { method: 'DELETE' }),
+  leaveGroup: groupId => request(`/api/groups/${groupId}/membership`, { method: 'DELETE' }),
+  joinGroup: joinGroupRequest => request('/api/groups/join', {
+    method: 'POST',
+    body: JSON.stringify(joinGroupRequest)
+  }),
+  group: groupId => request(`/api/groups/${groupId}`),
+  draw: groupId => request(`/api/groups/${groupId}/draw`, { method: 'POST' }),
+  recipient: groupId => request(`/api/groups/${groupId}/recipient`),
+chatConversations: groupId => request(`/api/groups/${groupId}/chat`),
+  chatMessages: (groupId, assignmentId) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`),
+  sendChatMessage: (groupId, assignmentId, text) => request(`/api/groups/${groupId}/chat/${assignmentId}/messages`, {
     method: 'POST',
     body: JSON.stringify({ text })
   }),
-
-  getWishlist: groupId => apiRequest(`/api/groups/${groupId}/wishlist`),
-  saveWishlist: (groupId, payload) => apiRequest(`/api/groups/${groupId}/wishlist`, {
+  getWishlist: groupId => request(`/api/groups/${groupId}/wishlist`),
+  wishlist: (groupId, wishlistRequest) => request(`/api/groups/${groupId}/wishlist`, {
     method: 'PUT',
-    body: JSON.stringify(payload)
+    body: JSON.stringify(wishlistRequest)
   }),
-
-  addExclusion: (groupId, payload) => apiRequest(`/api/groups/${groupId}/exclusions`, {
+  exclusion: (groupId, exclusionRequest) => request(`/api/groups/${groupId}/exclusions`, {
     method: 'POST',
-    body: JSON.stringify(payload)
+    body: JSON.stringify(exclusionRequest)
   }),
-  removeExclusion: (groupId, exclusionId) => apiRequest(`/api/groups/${groupId}/exclusions/${exclusionId}`, {
-    method: 'DELETE'
-  }),
-
-  markGiftPurchased: groupId => apiRequest(`/api/groups/${groupId}/gift-purchased`, { method: 'PUT' }),
-  markGiftReceived: groupId => apiRequest(`/api/groups/${groupId}/gift-received`, { method: 'PUT' }),
-  getGiftProgress: groupId => apiRequest(`/api/groups/${groupId}/progress`),
-  getRevealedPairs: groupId => apiRequest(`/api/groups/${groupId}/reveal`),
-  setPairsRevealed: (groupId, revealed) => apiRequest(`/api/groups/${groupId}/reveal`, {
+  removeExclusion: (groupId, exclusionId) => request(`/api/groups/${groupId}/exclusions/${exclusionId}`, { method: 'DELETE' }),
+  purchased: groupId => request(`/api/groups/${groupId}/gift-purchased`, { method: 'PUT' }),
+  received: groupId => request(`/api/groups/${groupId}/gift-received`, { method: 'PUT' }),
+  progress: groupId => request(`/api/groups/${groupId}/progress`),
+  reveal: groupId => request(`/api/groups/${groupId}/reveal`),
+  setRevealed: (groupId, revealed) => request(`/api/groups/${groupId}/reveal`, {
     method: 'PUT',
     body: JSON.stringify(revealed)
   })
 };
 
-export function saveSession(apiBaseUrl, accessToken) {
-  if (apiBaseUrl) localStorage.setItem(API_BASE_STORAGE_KEY, apiBaseUrl.replace(/\/$/, ''));
-  else localStorage.removeItem(API_BASE_STORAGE_KEY);
-
-  if (accessToken) localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, accessToken);
-  else localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+export function saveConnection(apiBaseUrl, accessToken) {
+  if (apiBaseUrl) localStorage.setItem(API_BASE_KEY, apiBaseUrl.replace(/\/$/, ''));
+  else localStorage.removeItem(API_BASE_KEY);
+  if (accessToken) localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+  else localStorage.removeItem(ACCESS_TOKEN_KEY);
 }
 
-export function clearAccessToken() {
-  localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-}
-
-export function loadSession() {
+export function connectionSettings() {
   return {
-    baseUrl: localStorage.getItem(API_BASE_STORAGE_KEY) || '',
-    token: localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || ''
+    baseUrl: localStorage.getItem(API_BASE_KEY) || '',
+    token: localStorage.getItem(ACCESS_TOKEN_KEY) || ''
   };
 }

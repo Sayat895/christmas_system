@@ -11,42 +11,74 @@ public interface INotificationClient
     Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default);
 }
 
-public sealed class WebhookNotificationClient(
+public sealed class PythonNotificationClient(
     HttpClient httpClient,
     IConfiguration configuration,
-    ILogger<WebhookNotificationClient> logger) : INotificationClient
+    ILogger<PythonNotificationClient> logger,
+    IServiceScopeFactory scopeFactory) : INotificationClient
 {
-    public Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("draw.completed", groupId, null, cancellationToken);
+    public async Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default)
+    {
+        await Send("draw.completed", groupId, null, cancellationToken);
+    }
 
-    public Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("chat.message", groupId, recipientId, cancellationToken);
+    public async Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default)
+    {
+        await Send("chat.message", groupId, recipientId, cancellationToken);
+    }
 
     public Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("exchange.reminder", groupId, null, cancellationToken);
+        Send("exchange.reminder", groupId, null, cancellationToken);
 
-    private async Task<bool> SendWebhookEvent(
+    private async Task<bool> Send(
         string eventName,
         Guid groupId,
         Guid? recipientId,
         CancellationToken cancellationToken)
     {
-        var endpointUrl = configuration["Notifications:Url"];
-        if (string.IsNullOrWhiteSpace(endpointUrl))
+        var endpointSetting = configuration["Notifications:Url"];
+        if (string.IsNullOrWhiteSpace(endpointSetting))
         {
             return false;
         }
 
-        if (!Uri.TryCreate(endpointUrl, UriKind.Absolute, out var endpoint)
+        if (!Uri.TryCreate(endpointSetting, UriKind.Absolute, out var endpoint)
             || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
         {
             logger.LogError("Notification URL is not a valid HTTP endpoint");
             return false;
         }
 
+        var telegramChatIds = new List<long>();
+        using (var scope = scopeFactory.CreateScope())
+        {
+            var santaDbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
+            var query = santaDbContext.GroupMembers
+                .Where(member => member.GroupId == groupId);
+            if (recipientId is not null)
+            {
+                query = query.Where(member => member.UserId == recipientId.Value);
+            }
+
+            telegramChatIds = await query
+                .Join(
+                    santaDbContext.UserAccounts,
+                    member => member.UserId,
+                    account => account.Id,
+                    (_, account) => account.TelegramChatId)
+                .Where(chatId => chatId != null)
+                .Select(chatId => chatId!.Value)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = JsonContent.Create(new WebhookNotificationPayload(eventName, groupId, recipientId))
+            Content = JsonContent.Create(new NotificationPayload(
+                eventName,
+                groupId,
+                recipientId,
+                telegramChatIds))
         };
 
         var sharedSecret = configuration["Notifications:Secret"];
@@ -63,15 +95,19 @@ public sealed class WebhookNotificationClient(
         }
         catch (HttpRequestException exception)
         {
-            logger.LogWarning(exception, "Webhook notification {EventName} failed for group {GroupId}", eventName, groupId);
+            logger.LogWarning(exception, "Notification {EventName} failed for group {GroupId}", eventName, groupId);
             return false;
         }
         catch (OperationCanceledException exception)
         {
-            logger.LogWarning(exception, "Webhook notification {EventName} timed out for group {GroupId}", eventName, groupId);
+            logger.LogWarning(exception, "Notification {EventName} timed out for group {GroupId}", eventName, groupId);
             return false;
         }
     }
 
-    private sealed record WebhookNotificationPayload(string Event, Guid GroupId, Guid? RecipientId);
+    private sealed record NotificationPayload(
+        string Event,
+        Guid GroupId,
+        Guid? RecipientId,
+        IReadOnlyList<long> TelegramChatIds);
 }

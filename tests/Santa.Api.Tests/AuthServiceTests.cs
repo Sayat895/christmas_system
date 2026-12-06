@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
 using Santa.Api.Contracts;
@@ -13,6 +14,79 @@ namespace Santa.Api.Tests;
 
 public sealed class AuthServiceTests
 {
+    [Fact]
+    public async Task TelegramRegistration_LinkingAndLogin_Work()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes"));
+        var authService = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(signingKey, "Santa.Api", "Santa.Web"));
+
+        var registration = await authService.RegisterTelegram(
+            new TelegramRegisterRequest(123456789, "Телеграм Санта"),
+            CancellationToken.None);
+
+        Assert.True(registration.User.TelegramLinked);
+        Assert.Equal("Телеграм Санта", registration.User.DisplayName);
+
+        var login = await authService.LoginTelegram(
+            new TelegramLoginRequest(123456789),
+            CancellationToken.None);
+
+        Assert.Equal(registration.User.Id, login.User.Id);
+    }
+
+    [Fact]
+    public async Task TelegramLink_FromWebsiteCreatesDeepLinkAndBindsChat()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var signingKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes"));
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Telegram:Username"] = "@BotMisterySantaBot"
+            })
+            .Build();
+        var authService = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(signingKey, "Santa.Api", "Santa.Web"),
+            configuration);
+        var account = new UserAccount
+        {
+            Email = "link@example.com",
+            DisplayName = "Связанный пользователь",
+            PasswordHash = "test"
+        };
+        dbContext.UserAccounts.Add(account);
+        await dbContext.SaveChangesAsync();
+
+        var link = await authService.CreateTelegramLinkCode(account.Id, CancellationToken.None);
+
+        Assert.Equal("BotMisterySantaBot", link.BotUsername);
+        Assert.Contains(link.Code, link.DeepLink);
+        Assert.StartsWith("https://t.me/BotMisterySantaBot?start=", link.DeepLink);
+
+        var linked = await authService.LinkTelegram(
+            new TelegramLinkRequest(987654321, link.Code),
+            CancellationToken.None);
+
+        Assert.True(linked.User.TelegramLinked);
+        Assert.Equal(account.Id, linked.User.Id);
+        await authService.UnlinkTelegram(account.Id, CancellationToken.None);
+        var updatedAccount = await dbContext.UserAccounts.FindAsync(account.Id);
+        Assert.Null(updatedAccount?.TelegramChatId);
+    }
+
     [Fact]
     public void JwtTokenService_CreatesTokenWithUserIdentityAndExpiry()
     {

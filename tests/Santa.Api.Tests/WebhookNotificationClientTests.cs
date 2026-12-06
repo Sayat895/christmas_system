@@ -1,13 +1,16 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.EntityFrameworkCore;
+using Santa.Api.Data;
 using Santa.Api.Services;
 
 namespace Santa.Api.Tests;
 
-public sealed class WebhookNotificationClientTests
+public sealed class PythonNotificationClientTests
 {
     [Fact]
-    public async Task NotifyDrawCompleted_DoesNotThrowWhenWebhookReturnsAnError()
+    public async Task NotifyDrawCompleted_DoesNotThrowWhenBotReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -27,7 +30,7 @@ public sealed class WebhookNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsFalseWhenWebhookReturnsAnError()
+    public async Task NotifyExchangeReminder_ReturnsFalseWhenBotReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -39,7 +42,7 @@ public sealed class WebhookNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsTrueWhenWebhookAcceptsTheRequest()
+    public async Task NotifyExchangeReminder_ReturnsTrueWhenBotAcceptsTheRequest()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK))));
@@ -75,7 +78,7 @@ public sealed class WebhookNotificationClientTests
         Assert.Equal(0, handler.RequestCount);
     }
 
-    private static WebhookNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
+    private static PythonNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -85,10 +88,21 @@ public sealed class WebhookNotificationClientTests
             })
             .Build();
 
-        return new WebhookNotificationClient(
+        return new PythonNotificationClient(
             httpClient,
             configuration,
-            NullLogger<WebhookNotificationClient>.Instance);
+            NullLogger<PythonNotificationClient>.Instance,
+            new TestScopeFactory());
+    }
+
+    private sealed class TestScopeFactory : IServiceScopeFactory
+    {
+        private readonly IServiceProvider _provider = new ServiceCollection()
+            .AddDbContext<SantaDbContext>(options =>
+                options.UseInMemoryDatabase(Guid.NewGuid().ToString()))
+            .BuildServiceProvider();
+
+        public IServiceScope CreateScope() => _provider.CreateScope();
     }
 
     private sealed class StubHttpMessageHandler(
