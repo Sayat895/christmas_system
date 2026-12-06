@@ -26,6 +26,7 @@ builder.Services.AddScoped<EmailOutboxService>();
 builder.Services.AddScoped<EmailTestService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddSingleton<TelegramBotRuntime>();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
 builder.Services.AddHttpClient<INotificationClient, WebhookNotificationClient>(httpClient =>
     httpClient.Timeout = TimeSpan.FromSeconds(5));
@@ -51,6 +52,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddDbContext<SantaDbContext>(options =>
     options.UseMySql(connectionString, new MySqlServerVersion(new Version(8, 0, 36))));
 builder.Services.AddHostedService<SantaScheduler>();
+builder.Services.AddHostedService<TelegramBotHostedService>();
 
 var app = builder.Build();
 if (!app.Services.GetRequiredService<IEmailSender>().IsConfigured)
@@ -72,6 +74,20 @@ if (app.Environment.IsDevelopment())
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.Use((context, next) =>
+{
+    if (context.Request.Host.HasValue)
+    {
+        var scheme = context.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? context.Request.Scheme;
+        if (scheme is "http" or "https")
+        {
+            context.RequestServices.GetRequiredService<TelegramBotRuntime>()
+                .RecordPublicOrigin($"{scheme}://{context.Request.Host.Value}");
+        }
+    }
+
+    return next();
+});
 if (allowedOrigins.Length > 0)
 {
     app.UseCors(CorsPolicyName);

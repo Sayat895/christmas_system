@@ -21,7 +21,8 @@ public sealed record UserProfileResponse(
     string DisplayName,
     string? AvatarUrl,
     bool TelegramLinked = false,
-    bool IsTelegramOnly = false);
+    bool IsTelegramOnly = false,
+    bool TelegramConfigured = false);
 
 public sealed record AuthResponse(
     string AccessToken,

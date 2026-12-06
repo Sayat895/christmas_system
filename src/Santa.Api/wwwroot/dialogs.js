@@ -148,6 +148,22 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
 
   const canUnlinkTelegram = profile.telegramLinked && !profile.isTelegramOnly;
   const telegramStatusLabel = profile.telegramLinked ? 'Telegram привязан' : 'Telegram не привязан';
+  const showTelegramControls = Boolean(profile.telegramConfigured || profile.telegramLinked);
+  const telegramSectionMarkup = showTelegramControls
+    ? `<div class="telegram-profile-box">
+        <div class="telegram-profile-header">
+          <strong>${telegramStatusLabel}</strong>
+          <div class="button-row">
+            <button class="button button-quiet button-small" id="telegram-link-open" type="button">${profile.telegramLinked ? 'Обновить привязку' : 'Привязать Telegram'}</button>
+            ${canUnlinkTelegram ? '<button class="button button-quiet button-small" id="telegram-unlink" type="button">Отвязать</button>' : ''}
+          </div>
+        </div>
+        <div class="muted small-copy" id="telegram-link-status">Получайте уведомления о жеребьёвке и сообщениях прямо в Telegram.</div>
+      </div>`
+    : `<div class="telegram-profile-box">
+        <strong>Telegram-уведомления</strong>
+        <div class="muted small-copy">Чтобы включить бота, добавьте переменную <code>TELEGRAM_BOT_TOKEN</code> в настройки сервера.</div>
+      </div>`;
 
   const dialog = createModalDialog('profile-dialog', `
     <section class="dialog-card">
@@ -165,16 +181,7 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
         <button class="button button-primary" type="submit">Сохранить профиль</button>
       </form>
       <dl class="profile-details">${accountIdentityMarkup}</dl>
-      <div class="telegram-profile-box">
-        <div class="telegram-profile-header">
-          <strong>${telegramStatusLabel}</strong>
-          <div class="button-row">
-            <button class="button button-quiet button-small" id="telegram-link-open" type="button">${profile.telegramLinked ? 'Обновить привязку' : 'Привязать Telegram'}</button>
-            ${canUnlinkTelegram ? '<button class="button button-quiet button-small" id="telegram-unlink" type="button">Отвязать</button>' : ''}
-          </div>
-        </div>
-        <div class="muted small-copy" id="telegram-link-status">Получайте уведомления о жеребьёвке и сообщениях прямо в Telegram.</div>
-      </div>
+      ${telegramSectionMarkup}
       <p class="muted small-copy">Участники группы видят только ваше имя и аватар.</p>
       <div class="profile-actions">
         <button class="button button-danger button-small" id="account-delete-open" type="button">Удалить аккаунт</button>
@@ -215,18 +222,20 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
     }
   });
 
-  dialog.querySelector('#telegram-link-open').addEventListener('click', async event => {
+  dialog.querySelector('#telegram-link-open')?.addEventListener('click', async event => {
     const statusBox = dialog.querySelector('#telegram-link-status');
     try {
       await runWithBusyButton(event.currentTarget, async () => {
         const link = await santaApi.createTelegramLinkCode();
         const safeDeepLink = parseSafeHttpUrl(link.deepLink || '');
-        const actionMarkup = safeDeepLink
-          ? `<a class="button button-primary button-small" href="${escapeHtml(safeDeepLink)}" target="_blank" rel="noopener noreferrer">Открыть Telegram и привязать ↗</a>`
-          : '';
-        statusBox.innerHTML = `
-          ${actionMarkup}
-          <p class="small-copy telegram-code-hint">Или отправьте боту команду <code>/start ${escapeHtml(link.code)}</code> (код действует 15 минут).</p>`;
+        const botLabel = link.botUsername ? `@${escapeHtml(link.botUsername)}` : 'Telegram-бота';
+        if (safeDeepLink) {
+          statusBox.innerHTML = `
+            <a class="button button-primary button-small" href="${escapeHtml(safeDeepLink)}" target="_blank" rel="noopener noreferrer">Открыть ${botLabel} и привязать ↗</a>
+            <p class="small-copy telegram-code-hint">Если бот уже открыт, отправьте ему команду <code>/start ${escapeHtml(link.code)}</code> (код действует 15 минут).</p>`;
+        } else {
+          statusBox.innerHTML = `<p class="small-copy telegram-code-hint">Отправьте ${botLabel} команду <code>/start ${escapeHtml(link.code)}</code> (код действует 15 минут).</p>`;
+        }
       });
     } catch (error) {
       statusBox.textContent = error.message;

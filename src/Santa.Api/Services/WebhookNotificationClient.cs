@@ -15,21 +15,81 @@ public sealed class WebhookNotificationClient(
     HttpClient httpClient,
     IConfiguration configuration,
     ILogger<WebhookNotificationClient> logger,
-    IServiceScopeFactory? scopeFactory = null) : INotificationClient
+    IServiceScopeFactory? scopeFactory = null,
+    TelegramBotRuntime? telegramRuntime = null) : INotificationClient
 {
     public Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("draw.completed", groupId, null, cancellationToken);
+        SendEvent("draw.completed", groupId, null, cancellationToken);
 
     public Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("chat.message", groupId, recipientId, cancellationToken);
+        SendEvent("chat.message", groupId, recipientId, cancellationToken);
 
     public Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
-        SendWebhookEvent("exchange.reminder", groupId, null, cancellationToken);
+        SendEvent("exchange.reminder", groupId, null, cancellationToken);
 
-    private async Task<bool> SendWebhookEvent(
+    private async Task<bool> SendEvent(
         string eventName,
         Guid groupId,
         Guid? recipientUserId,
+        CancellationToken cancellationToken)
+    {
+        var telegramChatIds = await LoadRecipientTelegramChatIds(groupId, recipientUserId, cancellationToken);
+
+        // Если в API задан TELEGRAM_BOT_TOKEN напрямую (например, на Railway без второго контейнера), отправляем уведомления в Telegram напрямую.
+        if (telegramRuntime?.IsDirectBotActive == true)
+        {
+            return await SendDirectTelegramMessages(eventName, telegramChatIds, cancellationToken);
+        }
+
+        return await SendExternalWebhook(eventName, groupId, recipientUserId, telegramChatIds, cancellationToken);
+    }
+
+    private async Task<bool> SendDirectTelegramMessages(
+        string eventName,
+        IReadOnlyList<long> chatIds,
+        CancellationToken cancellationToken)
+    {
+        if (chatIds.Count == 0 || string.IsNullOrWhiteSpace(telegramRuntime?.BotToken))
+        {
+            return false;
+        }
+
+        var text = eventName switch
+        {
+            "draw.completed" => "🎄 Жеребьёвка проведена! Откройте приложение, чтобы узнать своего получателя.",
+            "chat.message" => "✉️ Вам пришло новое анонимное сообщение в Тайном Санте.",
+            "exchange.reminder" => "🎁 Скоро день вручения подарков! Проверьте статус своего подарка.",
+            _ => "🔔 Новое уведомление в Тайном Санте."
+        };
+
+        var anyDelivered = false;
+        foreach (var chatId in chatIds)
+        {
+            try
+            {
+                using var response = await httpClient.PostAsJsonAsync(
+                    $"https://api.telegram.org/bot{telegramRuntime.BotToken}/sendMessage",
+                    new { chat_id = chatId, text },
+                    cancellationToken);
+                if (response.IsSuccessStatusCode)
+                {
+                    anyDelivered = true;
+                }
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+            {
+                logger.LogWarning(exception, "Direct Telegram delivery failed for chat {ChatId}", chatId);
+            }
+        }
+
+        return anyDelivered;
+    }
+
+    private async Task<bool> SendExternalWebhook(
+        string eventName,
+        Guid groupId,
+        Guid? recipientUserId,
+        IReadOnlyList<long> telegramChatIds,
         CancellationToken cancellationToken)
     {
         var endpointUrl = configuration["Notifications:Url"];
@@ -45,7 +105,6 @@ public sealed class WebhookNotificationClient(
             return false;
         }
 
-        var telegramChatIds = await LoadRecipientTelegramChatIds(groupId, recipientUserId, cancellationToken);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = JsonContent.Create(new WebhookNotificationPayload(

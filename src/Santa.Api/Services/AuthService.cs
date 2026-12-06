@@ -11,7 +11,8 @@ public sealed class AuthService(
     SantaDbContext dbContext,
     IPasswordHasher<UserAccount> passwordHasher,
     JwtTokenService tokenService,
-    IConfiguration? configuration = null)
+    IConfiguration? configuration = null,
+    TelegramBotRuntime? telegramRuntime = null)
 {
     private const string WebLoginCodePrefix = "W_";
     private static readonly TimeSpan LinkCodeLifetime = TimeSpan.FromMinutes(15);
@@ -19,7 +20,7 @@ public sealed class AuthService(
 
     public TelegramBotInfoResponse GetTelegramBotInfo()
     {
-        var botUsername = NormalizeBotUsername(configuration?["Telegram:Username"]);
+        var botUsername = ResolveBotUsername();
         var botUrl = botUsername is null ? null : $"https://t.me/{botUsername}";
         return new TelegramBotInfoResponse(botUsername, botUrl);
     }
@@ -77,6 +78,7 @@ public sealed class AuthService(
 
     public async Task<UserProfileResponse> GetProfile(Guid userId, CancellationToken cancellationToken)
     {
+        var isTelegramConfigured = IsTelegramConfigured();
         var profile = await dbContext.UserAccounts
             .AsNoTracking()
             .Where(account => account.Id == userId)
@@ -86,7 +88,8 @@ public sealed class AuthService(
                 account.DisplayName,
                 account.AvatarUrl,
                 account.TelegramChatId != null,
-                account.IsTelegramOnly))
+                account.IsTelegramOnly,
+                isTelegramConfigured))
             .SingleOrDefaultAsync(cancellationToken);
 
         return profile ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
@@ -121,6 +124,12 @@ public sealed class AuthService(
             .SingleOrDefaultAsync(user => user.Id == userId, cancellationToken)
             ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
 
+        var botUsername = ResolveBotUsername();
+        if (botUsername is null && !IsTelegramConfigured())
+        {
+            throw new InvalidOperationException("Telegram-бот ещё не подключён на сервере. Добавьте переменную TELEGRAM_BOT_TOKEN в настройки хостинга.");
+        }
+
         var previousLinkCodes = await dbContext.TelegramLinkCodes
             .Where(item => item.UserId == userId && !item.Code.StartsWith(WebLoginCodePrefix))
             .ToListAsync(cancellationToken);
@@ -136,7 +145,6 @@ public sealed class AuthService(
         });
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        var botUsername = NormalizeBotUsername(configuration?["Telegram:Username"]);
         var deepLink = botUsername is null
             ? ""
             : $"https://t.me/{botUsername}?start={Uri.EscapeDataString(code)}";
@@ -307,20 +315,26 @@ public sealed class AuthService(
         }
     }
 
-    private static UserProfileResponse ToUserProfileResponse(UserAccount account) =>
+    private UserProfileResponse ToUserProfileResponse(UserAccount account) =>
         new(
             account.Id,
             account.Email,
             account.DisplayName,
             account.AvatarUrl,
             account.TelegramChatId != null,
-            account.IsTelegramOnly);
+            account.IsTelegramOnly,
+            IsTelegramConfigured());
 
-    private static string? NormalizeBotUsername(string? rawUsername)
-    {
-        var normalized = rawUsername?.Trim().TrimStart('@');
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
-    }
+    private string? ResolveBotUsername() =>
+        telegramRuntime?.ResolvedBotUsername
+        ?? TelegramBotRuntime.NormalizeUsername(
+            configuration?["TELEGRAM_BOT_USERNAME"] ?? configuration?["Telegram:Username"]);
+
+    private bool IsTelegramConfigured() =>
+        ResolveBotUsername() is not null
+        || !string.IsNullOrWhiteSpace(telegramRuntime?.BotToken)
+        || !string.IsNullOrWhiteSpace(configuration?["TELEGRAM_BOT_TOKEN"])
+        || !string.IsNullOrWhiteSpace(configuration?["Telegram:BotToken"]);
 
     private static string NormalizeAndValidateEmail(string? rawEmail)
     {
