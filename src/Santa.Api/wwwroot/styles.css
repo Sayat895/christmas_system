@@ -600,6 +600,21 @@ select option:checked { color: #fff; background: var(--pine); }
   text-align: left;
 }
 
+.auth-telegram-box {
+  display: grid;
+  gap: 8px;
+}
+
+.auth-telegram-box .divider { margin: 4px 0; }
+.auth-telegram-box p { margin: 0; }
+.auth-telegram-box code,
+.telegram-code-hint code {
+  padding: 2px 5px;
+  background: var(--cream);
+  border-radius: 5px;
+  font-size: 11px;
+}
+
 /* Group Workspace & Header Menu */
 .group-header {
   display: flex;
@@ -1269,6 +1284,32 @@ h3.section-subtitle { margin: 0 0 12px; color: var(--ink); font-size: 13px; }
   color: var(--ink);
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+
+.telegram-profile-box {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  background: #f7f5ed;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.telegram-profile-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.telegram-profile-header strong {
+  color: var(--pine);
+  font-size: 13px;
+}
+
+.telegram-code-hint {
+  margin: 8px 0 0 !important;
 }
 
 .profile-actions {

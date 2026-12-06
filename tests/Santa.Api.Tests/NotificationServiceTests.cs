@@ -37,6 +37,37 @@ public sealed class NotificationServiceTests
     }
 
     [Fact]
+    public async Task AddForGroupMembers_SkipsEmailOutboxForTelegramOnlyAccounts()
+    {
+        var telegramUser = new UserAccount
+        {
+            Email = "telegram-123@telegram.local",
+            DisplayName = "TG User",
+            TelegramChatId = 123,
+            IsTelegramOnly = true
+        };
+        await using var dbContext = CreateDbContext();
+        dbContext.UserAccounts.Add(telegramUser);
+        await dbContext.SaveChangesAsync();
+
+        var group = new SantaGroup { Name = "Telegram Группа" };
+        group.Members.Add(new GroupMember { UserId = telegramUser.Id, DisplayName = telegramUser.DisplayName });
+        var notificationService = new AppNotificationService(dbContext, new StubCurrentUserService(telegramUser.Id));
+
+        await notificationService.AddForGroupMembers(
+            group,
+            "draw-completed",
+            "Жеребьёвка проведена",
+            "Откройте группу.",
+            $"draw-completed:{group.Id}",
+            CancellationToken.None);
+        await dbContext.SaveChangesAsync();
+
+        Assert.Single(await dbContext.AppNotifications.ToListAsync());
+        Assert.Empty(await dbContext.EmailOutboxMessages.ToListAsync());
+    }
+
+    [Fact]
     public async Task MarkRead_OnlyChangesTheCurrentUsersNotification()
     {
         var currentUser = new UserAccount { Email = "current@example.com", DisplayName = "Current" };

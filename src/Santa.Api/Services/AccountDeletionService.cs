@@ -196,9 +196,13 @@ public sealed class AccountDeletionService(
         var queuedEmails = await dbContext.EmailOutboxMessages
             .Where(email => email.RecipientUserId == account.Id)
             .ToListAsync(cancellationToken);
+        var telegramCodes = await dbContext.TelegramLinkCodes
+            .Where(code => code.UserId == account.Id)
+            .ToListAsync(cancellationToken);
 
         dbContext.AppNotifications.RemoveRange(notifications);
         dbContext.EmailOutboxMessages.RemoveRange(queuedEmails);
+        dbContext.TelegramLinkCodes.RemoveRange(telegramCodes);
         dbContext.UserAccounts.Remove(account);
     }
 

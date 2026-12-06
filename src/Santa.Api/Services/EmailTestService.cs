@@ -23,6 +23,15 @@ public sealed class EmailTestService(
             .SingleOrDefaultAsync(account => account.Id == currentUserService.UserId, cancellationToken)
             ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
 
+        if (user.IsTelegramOnly)
+        {
+            return new EmailTestResponse(
+                true,
+                false,
+                false,
+                "Аккаунт создан через Telegram без email-адреса. Уведомления приходят в Telegram-бота.");
+        }
+
         var cooldownKey = $"email-test:{user.Id}";
         if (memoryCache.TryGetValue(cooldownKey, out _))
         {

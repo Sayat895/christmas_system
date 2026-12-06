@@ -20,6 +20,18 @@ public sealed class AuthController(
     public Task<AuthResponse> Login(LoginRequest request, CancellationToken cancellationToken) =>
         authService.Login(request, cancellationToken);
 
+    [AllowAnonymous]
+    [HttpGet("telegram/bot-info")]
+    public TelegramBotInfoResponse GetTelegramBotInfo() =>
+        authService.GetTelegramBotInfo();
+
+    [AllowAnonymous]
+    [HttpPost("telegram/web-login")]
+    public Task<AuthResponse> ExchangeTelegramWebLogin(
+        TelegramWebLoginRequest request,
+        CancellationToken cancellationToken) =>
+        authService.ExchangeTelegramWebLogin(request, cancellationToken);
+
     [Authorize]
     [HttpGet("me")]
     public Task<UserProfileResponse> Me(CancellationToken cancellationToken) =>

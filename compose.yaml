@@ -33,7 +33,7 @@ services:
       Jwt__Audience: Santa.Web
       JWT_SIGNING_KEY: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY before starting Compose}"
       Notifications__Url: ${NOTIFICATIONS_URL:-http://bot:8000/notify}
-      Notifications__Secret: ${NOTIFICATIONS_SECRET:?Set NOTIFICATIONS_SECRET before starting Compose}
+      Notifications__Secret: ${NOTIFICATIONS_SECRET:-}
       Telegram__Username: ${TELEGRAM_BOT_USERNAME:-BotMisterySantaBot}
       Email__SmtpHost: ${EMAIL_SMTP_HOST:-}
       Email__SmtpPort: ${EMAIL_SMTP_PORT:-587}
@@ -51,14 +51,16 @@ services:
       dockerfile: Dockerfile
     container_name: santa-telegram-bot
     restart: unless-stopped
+    depends_on:
+      - api
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN before starting Compose}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       SANTA_API_BASE_URL: http://api:8080
       SANTA_WEB_BASE_URL: ${SANTA_WEB_BASE_URL:-http://localhost:5019}
-      NOTIFICATIONS_SECRET: ${NOTIFICATIONS_SECRET:?Set NOTIFICATIONS_SECRET before starting Compose}
-      BOT_PORT: 8000
+      NOTIFICATIONS_SECRET: ${NOTIFICATIONS_SECRET:-}
+      BOT_PORT: "8000"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
 volumes:
   santa-mysql-data:

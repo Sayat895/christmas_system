@@ -142,6 +142,13 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
     ? `<img src="${escapeHtml(safeAvatar)}" alt="" data-avatar-fallback="${initial}">`
     : initial;
 
+  const accountIdentityMarkup = profile.isTelegramOnly
+    ? '<div><dt>Способ входа</dt><dd>Через Telegram-бота</dd></div>'
+    : `<div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div>`;
+
+  const canUnlinkTelegram = profile.telegramLinked && !profile.isTelegramOnly;
+  const telegramStatusLabel = profile.telegramLinked ? 'Telegram привязан' : 'Telegram не привязан';
+
   const dialog = createModalDialog('profile-dialog', `
     <section class="dialog-card">
       <div class="dialog-heading">
@@ -157,8 +164,18 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
         <p class="notification-error" id="profile-error" role="alert"></p>
         <button class="button button-primary" type="submit">Сохранить профиль</button>
       </form>
-      <dl class="profile-details"><div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div></dl>
-      <p class="muted small-copy">Email виден только вам. Участники группы видят ваше имя и аватар.</p>
+      <dl class="profile-details">${accountIdentityMarkup}</dl>
+      <div class="telegram-profile-box">
+        <div class="telegram-profile-header">
+          <strong>${telegramStatusLabel}</strong>
+          <div class="button-row">
+            <button class="button button-quiet button-small" id="telegram-link-open" type="button">${profile.telegramLinked ? 'Обновить привязку' : 'Привязать Telegram'}</button>
+            ${canUnlinkTelegram ? '<button class="button button-quiet button-small" id="telegram-unlink" type="button">Отвязать</button>' : ''}
+          </div>
+        </div>
+        <div class="muted small-copy" id="telegram-link-status">Получайте уведомления о жеребьёвке и сообщениях прямо в Telegram.</div>
+      </div>
+      <p class="muted small-copy">Участники группы видят только ваше имя и аватар.</p>
       <div class="profile-actions">
         <button class="button button-danger button-small" id="account-delete-open" type="button">Удалить аккаунт</button>
       </div>
@@ -195,6 +212,39 @@ export function openProfileDialog(profile, { onProfileUpdated, onAccountDeleted 
       });
     } catch (error) {
       dialog.querySelector('#profile-error').textContent = error.message;
+    }
+  });
+
+  dialog.querySelector('#telegram-link-open').addEventListener('click', async event => {
+    const statusBox = dialog.querySelector('#telegram-link-status');
+    try {
+      await runWithBusyButton(event.currentTarget, async () => {
+        const link = await santaApi.createTelegramLinkCode();
+        const safeDeepLink = parseSafeHttpUrl(link.deepLink || '');
+        const actionMarkup = safeDeepLink
+          ? `<a class="button button-primary button-small" href="${escapeHtml(safeDeepLink)}" target="_blank" rel="noopener noreferrer">Открыть Telegram и привязать ↗</a>`
+          : '';
+        statusBox.innerHTML = `
+          ${actionMarkup}
+          <p class="small-copy telegram-code-hint">Или отправьте боту команду <code>/start ${escapeHtml(link.code)}</code> (код действует 15 минут).</p>`;
+      });
+    } catch (error) {
+      statusBox.textContent = error.message;
+    }
+  });
+
+  dialog.querySelector('#telegram-unlink')?.addEventListener('click', async event => {
+    const statusBox = dialog.querySelector('#telegram-link-status');
+    try {
+      await runWithBusyButton(event.currentTarget, async () => {
+        await santaApi.unlinkTelegram();
+        const refreshedProfile = await santaApi.getProfile();
+        dialog.close();
+        await onProfileUpdated(refreshedProfile);
+        showToast('Telegram отвязан.');
+      });
+    } catch (error) {
+      statusBox.textContent = error.message;
     }
   });
 

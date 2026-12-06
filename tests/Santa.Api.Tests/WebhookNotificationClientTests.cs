@@ -1,16 +1,52 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.EntityFrameworkCore;
 using Santa.Api.Data;
+using Santa.Api.Domain;
 using Santa.Api.Services;
 
 namespace Santa.Api.Tests;
 
-public sealed class PythonNotificationClientTests
+public sealed class WebhookNotificationClientTests
 {
     [Fact]
-    public async Task NotifyDrawCompleted_DoesNotThrowWhenBotReturnsAnError()
+    public async Task NotifyDrawCompleted_IncludesLinkedTelegramChatIdsInPayload()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var scopeFactory = CreateScopeFactory(dbName);
+        var groupId = Guid.NewGuid();
+        using (var scope = scopeFactory.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
+            var linkedUser = new UserAccount { Email = "tg@example.com", DisplayName = "TG", TelegramChatId = 777888999 };
+            var unlinkedUser = new UserAccount { Email = "web@example.com", DisplayName = "Web" };
+            dbContext.UserAccounts.AddRange(linkedUser, unlinkedUser);
+            dbContext.GroupMembers.AddRange(
+                new GroupMember { GroupId = groupId, UserId = linkedUser.Id, DisplayName = "TG" },
+                new GroupMember { GroupId = groupId, UserId = unlinkedUser.Id, DisplayName = "Web" });
+            await dbContext.SaveChangesAsync();
+        }
+
+        string? capturedBody = null;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(async (request, ct) =>
+        {
+            capturedBody = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }));
+
+        var client = CreateNotificationClient(httpClient, "https://bot.example/notify", scopeFactory);
+        await client.NotifyDrawCompleted(groupId);
+
+        Assert.NotNull(capturedBody);
+        using var document = JsonDocument.Parse(capturedBody!);
+        var chatIds = document.RootElement.GetProperty("telegramChatIds").EnumerateArray().Select(item => item.GetInt64()).ToArray();
+        Assert.Equal([777888999L], chatIds);
+    }
+
+    [Fact]
+    public async Task NotifyDrawCompleted_DoesNotThrowWhenWebhookReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -30,7 +66,7 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsFalseWhenBotReturnsAnError()
+    public async Task NotifyExchangeReminder_ReturnsFalseWhenWebhookReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -42,7 +78,7 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsTrueWhenBotAcceptsTheRequest()
+    public async Task NotifyExchangeReminder_ReturnsTrueWhenWebhookAcceptsTheRequest()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK))));
@@ -78,7 +114,10 @@ public sealed class PythonNotificationClientTests
         Assert.Equal(0, handler.RequestCount);
     }
 
-    private static PythonNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
+    private static WebhookNotificationClient CreateNotificationClient(
+        HttpClient httpClient,
+        string? endpoint,
+        IServiceScopeFactory? scopeFactory = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -88,21 +127,19 @@ public sealed class PythonNotificationClientTests
             })
             .Build();
 
-        return new PythonNotificationClient(
+        return new WebhookNotificationClient(
             httpClient,
             configuration,
-            NullLogger<PythonNotificationClient>.Instance,
-            new TestScopeFactory());
+            NullLogger<WebhookNotificationClient>.Instance,
+            scopeFactory ?? CreateScopeFactory(Guid.NewGuid().ToString()));
     }
 
-    private sealed class TestScopeFactory : IServiceScopeFactory
+    private static IServiceScopeFactory CreateScopeFactory(string databaseName)
     {
-        private readonly IServiceProvider _provider = new ServiceCollection()
-            .AddDbContext<SantaDbContext>(options =>
-                options.UseInMemoryDatabase(Guid.NewGuid().ToString()))
+        var provider = new ServiceCollection()
+            .AddDbContext<SantaDbContext>(options => options.UseInMemoryDatabase(databaseName))
             .BuildServiceProvider();
-
-        public IServiceScope CreateScope() => _provider.CreateScope();
+        return provider.GetRequiredService<IServiceScopeFactory>();
     }
 
     private sealed class StubHttpMessageHandler(

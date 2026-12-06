@@ -78,7 +78,7 @@ public sealed class AppNotificationService(
         var accountsById = await dbContext.UserAccounts
             .AsNoTracking()
             .Where(account => recipientIds.Contains(account.Id))
-            .Select(account => new { account.Id, account.Email })
+            .Select(account => new { account.Id, account.Email, account.IsTelegramOnly })
             .ToDictionaryAsync(account => account.Id, cancellationToken);
 
         var candidateKeys = recipientIds.Select(userId => $"{deduplicationKey}:{userId}").ToArray();
@@ -107,14 +107,19 @@ public sealed class AppNotificationService(
                 DeduplicationKey = userDeduplicationKey
             };
             dbContext.AppNotifications.Add(notification);
-            dbContext.EmailOutboxMessages.Add(new EmailOutboxMessage
+
+            // Для Telegram-only аккаунтов используется служебный домен @telegram.local, поэтому в SMTP-очередь их не ставим.
+            if (!account.IsTelegramOnly)
             {
-                NotificationId = notification.Id,
-                RecipientUserId = userId,
-                RecipientEmail = account.Email,
-                Subject = $"Тайный Санта — {title}",
-                Body = $"{message}\n\nГруппа: {groupName}"
-            });
+                dbContext.EmailOutboxMessages.Add(new EmailOutboxMessage
+                {
+                    NotificationId = notification.Id,
+                    RecipientUserId = userId,
+                    RecipientEmail = account.Email,
+                    Subject = $"Тайный Санта — {title}",
+                    Body = $"{message}\n\nГруппа: {groupName}"
+                });
+            }
         }
     }
 }

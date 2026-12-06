@@ -20,23 +20,36 @@ public sealed record UserProfileResponse(
     string Email,
     string DisplayName,
     string? AvatarUrl,
-    bool TelegramLinked);
+    bool TelegramLinked = false,
+    bool IsTelegramOnly = false);
 
-public sealed record AuthResponse(string AccessToken, DateTime ExpiresAtUtc, UserProfileResponse User);
+public sealed record AuthResponse(
+    string AccessToken,
+    DateTime ExpiresAtUtc,
+    UserProfileResponse User,
+    string? WebLoginCode = null);
 
 public sealed record AccountDeletionRequest(IReadOnlyList<OrganizerTransferRequest>? OrganizerTransfers);
 
 public sealed record OrganizerTransferRequest(Guid GroupId, Guid NewOrganizerUserId);
+
+public sealed record TelegramBotInfoResponse(string? BotUsername, string? BotUrl);
 
 public sealed record TelegramLinkCodeResponse(
     string Code,
     DateTime ExpiresAtUtc,
     string? BotUsername,
     string DeepLink);
+
 public sealed record TelegramLinkRequest(
     [param: Required] long TelegramChatId,
-    [param: Required, StringLength(20, MinimumLength = 4)] string Code);
+    [param: Required, StringLength(20, MinimumLength = 4, ErrorMessage = "Укажите корректный код привязки.")] string Code);
+
 public sealed record TelegramRegisterRequest(
     [param: Required] long TelegramChatId,
-    [param: Required, StringLength(80, MinimumLength = 2)] string DisplayName);
+    [param: Required, StringLength(80, MinimumLength = 2, ErrorMessage = "Имя должно содержать от 2 до 80 символов.")] string DisplayName);
+
 public sealed record TelegramLoginRequest([param: Required] long TelegramChatId);
+
+public sealed record TelegramWebLoginRequest(
+    [param: Required, StringLength(20, MinimumLength = 6, ErrorMessage = "Недействительный код входа.")] string Code);

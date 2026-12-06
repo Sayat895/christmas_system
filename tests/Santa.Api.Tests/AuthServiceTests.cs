@@ -15,7 +15,7 @@ namespace Santa.Api.Tests;
 public sealed class AuthServiceTests
 {
     [Fact]
-    public async Task TelegramRegistration_LinkingAndLogin_Work()
+    public async Task TelegramRegistration_WebLoginExchangeAndLockoutProtection_Work()
     {
         var options = new DbContextOptionsBuilder<SantaDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -32,13 +32,28 @@ public sealed class AuthServiceTests
             CancellationToken.None);
 
         Assert.True(registration.User.TelegramLinked);
+        Assert.True(registration.User.IsTelegramOnly);
         Assert.Equal("Телеграм Санта", registration.User.DisplayName);
+        Assert.NotNull(registration.WebLoginCode);
+
+        var exchanged = await authService.ExchangeTelegramWebLogin(
+            new TelegramWebLoginRequest(registration.WebLoginCode!),
+            CancellationToken.None);
+        Assert.Equal(registration.User.Id, exchanged.User.Id);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            authService.ExchangeTelegramWebLogin(
+                new TelegramWebLoginRequest(registration.WebLoginCode!),
+                CancellationToken.None));
 
         var login = await authService.LoginTelegram(
             new TelegramLoginRequest(123456789),
             CancellationToken.None);
-
         Assert.Equal(registration.User.Id, login.User.Id);
+        Assert.NotNull(login.WebLoginCode);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            authService.UnlinkTelegram(registration.User.Id, CancellationToken.None));
     }
 
     [Fact]
