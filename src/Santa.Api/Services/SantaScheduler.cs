@@ -57,6 +57,11 @@ public sealed class SantaScheduler(
 
         foreach (var group in dueGroups)
         {
+            if (group.Members.Count < 3)
+            {
+                continue;
+            }
+
             try
             {
                 await groupService.TryDrawScheduledGroup(group, cancellationToken);

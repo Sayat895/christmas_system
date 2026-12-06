@@ -201,23 +201,20 @@ public sealed class AuthService(
 
         if (account is not null)
         {
-            account.DisplayName = displayName;
-            await SyncMemberProfiles(account.Id, displayName, account.AvatarUrl, cancellationToken);
+            throw new InvalidOperationException("Этот Telegram уже зарегистрирован. Нажмите «Войти на сайт» или отправьте /login.");
         }
-        else
+
+        account = new UserAccount
         {
-            account = new UserAccount
-            {
-                Email = $"telegram-{request.TelegramChatId}@telegram.local",
-                DisplayName = displayName,
-                TelegramChatId = request.TelegramChatId,
-                IsTelegramOnly = true
-            };
-            account.PasswordHash = passwordHasher.HashPassword(
-                account,
-                Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
-            dbContext.UserAccounts.Add(account);
-        }
+            Email = $"telegram-{request.TelegramChatId}@telegram.local",
+            DisplayName = displayName,
+            TelegramChatId = request.TelegramChatId,
+            IsTelegramOnly = true
+        };
+        account.PasswordHash = passwordHasher.HashPassword(
+            account,
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        dbContext.UserAccounts.Add(account);
 
         var webLoginCode = await IssueOneTimeWebLoginCode(account.Id, cancellationToken);
         await dbContext.SaveChangesAsync(cancellationToken);

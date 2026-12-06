@@ -87,6 +87,7 @@ public sealed class TelegramBotHostedService(
         pollingClient.Timeout = TimeSpan.FromSeconds(45);
 
         await TryLoadBotIdentity(pollingClient, stoppingToken);
+        await TryRegisterBotCommands(pollingClient, stoppingToken);
 
         long offset = 0;
         while (!stoppingToken.IsCancellationRequested)
@@ -131,6 +132,39 @@ public sealed class TelegramBotHostedService(
         }
     }
 
+    private async Task TryRegisterBotCommands(HttpClient httpClient, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await httpClient.PostAsJsonAsync(
+                $"https://api.telegram.org/bot{runtime.BotToken}/setMyCommands",
+                new
+                {
+                    commands = new[]
+                    {
+                        new { command = "start", description = "Начать работу" },
+                        new { command = "login", description = "Войти на сайт" },
+                        new { command = "register", description = "Создать аккаунт" },
+                        new { command = "cancel", description = "Отменить действие" },
+                        new { command = "help", description = "Показать команды" }
+                    }
+                },
+                cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("Telegram setMyCommands returned HTTP {StatusCode}", (int)response.StatusCode);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException exception)
+        {
+            logger.LogWarning(exception, "Could not register Telegram commands");
+        }
+    }
+
     private async Task<IReadOnlyList<TelegramUpdate>> FetchUpdates(
         HttpClient httpClient,
         long offset,
@@ -167,20 +201,39 @@ public sealed class TelegramBotHostedService(
         var chatId = message.Chat.Id;
         var (command, argument) = ParseCommand(text);
 
-        if (command is "/start" or "/register")
+        if (text == "Войти на сайт")
         {
-            if (command == "/start" && !string.IsNullOrEmpty(argument))
+            await HandleLogin(httpClient, chatId, cancellationToken);
+            return;
+        }
+
+        if (text == "Создать аккаунт")
+        {
+            await StartRegistration(httpClient, chatId, cancellationToken);
+            return;
+        }
+
+        if (command == "/start")
+        {
+            if (!string.IsNullOrEmpty(argument))
             {
                 await HandleAccountLink(httpClient, chatId, argument, cancellationToken);
                 return;
             }
 
-            chatsAwaitingDisplayName[chatId] = 1;
+            chatsAwaitingDisplayName.TryRemove(chatId, out _);
             await SendMessage(
                 httpClient,
                 chatId,
-                "Добро пожаловать в Тайного Санту! Введите ваше имя (от 2 до 80 символов) для регистрации или отправьте /login, если аккаунт уже создан:",
-                cancellationToken);
+                "Добро пожаловать в Тайного Санту! Выберите, что хотите сделать:",
+                cancellationToken,
+                StartKeyboard());
+            return;
+        }
+
+        if (command == "/register")
+        {
+            await StartRegistration(httpClient, chatId, cancellationToken);
             return;
         }
 
@@ -193,7 +246,7 @@ public sealed class TelegramBotHostedService(
         if (command == "/cancel")
         {
             chatsAwaitingDisplayName.TryRemove(chatId, out _);
-            await SendMessage(httpClient, chatId, "Действие отменено.", cancellationToken);
+            await SendMessage(httpClient, chatId, "Действие отменено.", cancellationToken, StartKeyboard());
             return;
         }
 
@@ -203,7 +256,8 @@ public sealed class TelegramBotHostedService(
                 httpClient,
                 chatId,
                 "Доступные команды:\n/start — регистрация или привязка по коду из профиля\n/login — получить ссылку для входа на сайт\n/cancel — отменить ввод имени",
-                cancellationToken);
+                cancellationToken,
+                StartKeyboard());
             return;
         }
 
@@ -217,6 +271,17 @@ public sealed class TelegramBotHostedService(
         {
             await HandleDisplayNameSubmission(httpClient, chatId, text, cancellationToken);
         }
+    }
+
+    private async Task StartRegistration(HttpClient httpClient, long chatId, CancellationToken cancellationToken)
+    {
+        chatsAwaitingDisplayName[chatId] = 1;
+        await SendMessage(
+            httpClient,
+            chatId,
+            "Введите имя для аккаунта (от 2 до 80 символов). Для отмены отправьте /cancel.",
+            cancellationToken,
+            RemoveKeyboard());
     }
 
     private async Task HandleAccountLink(
@@ -235,7 +300,8 @@ public sealed class TelegramBotHostedService(
                 httpClient,
                 chatId,
                 "Telegram успешно привязан к вашему аккаунту Тайного Санты! Теперь уведомления будут приходить сюда.",
-                cancellationToken);
+                cancellationToken,
+                StartKeyboard());
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
@@ -252,10 +318,24 @@ public sealed class TelegramBotHostedService(
             var authService = scope.ServiceProvider.GetRequiredService<AuthService>();
             var authResponse = await authService.LoginTelegram(new TelegramLoginRequest(chatId), cancellationToken);
             var loginLink = runtime.BuildWebLoginLink(authResponse.WebLoginCode);
-            var reply = string.IsNullOrEmpty(loginLink)
-                ? "Ваш аккаунт найден."
-                : $"Ваш аккаунт найден.\nОдноразовая ссылка для входа на сайт (действует 5 минут):\n{loginLink}";
-            await SendMessage(httpClient, chatId, reply, cancellationToken);
+            if (string.IsNullOrEmpty(loginLink))
+            {
+                await SendMessage(
+                    httpClient,
+                    chatId,
+                    "Аккаунт найден, но ссылка на сайт не настроена или содержит localhost. "
+                    + "Задайте SANTA_WEB_BASE_URL адресом, доступным с вашего устройства.",
+                    cancellationToken,
+                    StartKeyboard());
+                return;
+            }
+
+            await SendMessage(
+                httpClient,
+                chatId,
+                "Аккаунт найден. Нажмите кнопку ниже, чтобы войти на сайт. Ссылка действует 5 минут.",
+                cancellationToken,
+                WebLoginKeyboard(loginLink));
         }
         catch (UnauthorizedAccessException exception)
         {
@@ -288,24 +368,53 @@ public sealed class TelegramBotHostedService(
                 new TelegramRegisterRequest(chatId, displayName),
                 cancellationToken);
             var loginLink = runtime.BuildWebLoginLink(authResponse.WebLoginCode);
-            var reply = string.IsNullOrEmpty(loginLink)
-                ? $"Аккаунт «{displayName}» готов и привязан к Telegram!"
-                : $"Аккаунт «{displayName}» готов и привязан к Telegram!\nОткройте сайт по одноразовой ссылке (действует 5 минут):\n{loginLink}";
-            await SendMessage(httpClient, chatId, reply, cancellationToken);
+            if (string.IsNullOrEmpty(loginLink))
+            {
+                await SendMessage(
+                    httpClient,
+                    chatId,
+                    $"Аккаунт «{displayName}» создан, но ссылка на сайт не настроена или содержит localhost. "
+                    + "Задайте SANTA_WEB_BASE_URL адресом, доступным с вашего устройства.",
+                    cancellationToken,
+                    StartKeyboard());
+                return;
+            }
+
+            await SendMessage(
+                httpClient,
+                chatId,
+                $"Аккаунт «{displayName}» создан. Нажмите кнопку ниже, чтобы войти на сайт. Ссылка действует 5 минут.",
+                cancellationToken,
+                WebLoginKeyboard(loginLink));
         }
-        catch (ArgumentException exception)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            await SendMessage(httpClient, chatId, exception.Message, cancellationToken);
+            await SendMessage(httpClient, chatId, exception.Message, cancellationToken, StartKeyboard());
         }
     }
 
-    private async Task SendMessage(HttpClient httpClient, long chatId, string text, CancellationToken cancellationToken)
+    private async Task SendMessage(
+        HttpClient httpClient,
+        long chatId,
+        string text,
+        CancellationToken cancellationToken,
+        object? replyMarkup = null)
     {
         try
         {
+            var payload = new Dictionary<string, object?>
+            {
+                ["chat_id"] = chatId,
+                ["text"] = text
+            };
+            if (replyMarkup is not null)
+            {
+                payload["reply_markup"] = replyMarkup;
+            }
+
             await httpClient.PostAsJsonAsync(
                 $"https://api.telegram.org/bot{runtime.BotToken}/sendMessage",
-                new { chat_id = chatId, text },
+                payload,
                 cancellationToken);
         }
         catch (Exception exception)
@@ -313,6 +422,23 @@ public sealed class TelegramBotHostedService(
             logger.LogWarning(exception, "Could not send Telegram reply to chat {ChatId}", chatId);
         }
     }
+
+    private static object StartKeyboard() => new
+    {
+        keyboard = new[]
+        {
+            new[] { new { text = "Войти на сайт" }, new { text = "Создать аккаунт" } }
+        },
+        resize_keyboard = true,
+        input_field_placeholder = "Выберите действие"
+    };
+
+    private static object RemoveKeyboard() => new { remove_keyboard = true };
+
+    private static object WebLoginKeyboard(string url) => new
+    {
+        inline_keyboard = new[] { new[] { new { text = "Открыть сайт", url } } }
+    };
 
     private static (string Command, string Argument) ParseCommand(string text)
     {

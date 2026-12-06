@@ -103,6 +103,39 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task RegisterTelegram_ExistingAccountMustUseLoginInsteadOfChangingItsName()
+    {
+        var options = new DbContextOptionsBuilder<SantaDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new SantaDbContext(options);
+        var account = new UserAccount
+        {
+            Email = "telegram-123456789@telegram.local",
+            DisplayName = "Исходное имя",
+            TelegramChatId = 123456789,
+            IsTelegramOnly = true,
+            PasswordHash = "not-used"
+        };
+        dbContext.UserAccounts.Add(account);
+        await dbContext.SaveChangesAsync();
+        var service = new AuthService(
+            dbContext,
+            new PasswordHasher<UserAccount>(),
+            new JwtTokenService(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes")),
+                "Santa.Api",
+                "Santa.Web"));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterTelegram(
+            new TelegramRegisterRequest(123456789, "Новое имя"),
+            CancellationToken.None));
+
+        Assert.Contains("Войти на сайт", exception.Message);
+        Assert.Equal("Исходное имя", (await dbContext.UserAccounts.SingleAsync()).DisplayName);
+    }
+
+    [Fact]
     public void JwtTokenService_CreatesTokenWithUserIdentityAndExpiry()
     {
         var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("unit-test-signing-key-with-at-least-32-bytes"));

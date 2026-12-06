@@ -1,5 +1,5 @@
 const API_BASE_STORAGE_KEY = 'santa.apiBase';
-const ACCESS_TOKEN_STORAGE_KEY = 'santa.authToken';
+export const ACCESS_TOKEN_STORAGE_KEY = 'santa.authToken';
 
 const isLoopbackHost = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 

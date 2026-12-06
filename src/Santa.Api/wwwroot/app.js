@@ -1,4 +1,4 @@
-import { clearAccessToken, loadSession, santaApi, saveSession } from './api.js';
+import { ACCESS_TOKEN_STORAGE_KEY, clearAccessToken, loadSession, santaApi, saveSession } from './api.js';
 import {
   closeActiveDatePicker,
   renderDatePickerField,
@@ -1461,3 +1461,18 @@ function setupGlobalControls() {
 
 setupGlobalControls();
 loadWorkspace();
+
+window.addEventListener('storage', event => {
+  if (event.key !== ACCESS_TOKEN_STORAGE_KEY) return;
+
+  if (event.newValue) {
+    loadWorkspace();
+    return;
+  }
+
+  appState.currentUser = null;
+  appState.groups = [];
+  appState.activeGroup = null;
+  window.history.replaceState(null, '', '/');
+  renderAuthScreen('Вы вышли из аккаунта.');
+});

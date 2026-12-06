@@ -3,7 +3,7 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
@@ -25,6 +25,19 @@ EVENT_MESSAGES = {
     "chat.message": "✉️ Вам пришло новое анонимное сообщение в Тайном Санте.",
     "exchange.reminder": "🎁 Скоро день вручения подарков! Проверьте статус своего подарка.",
 }
+BOT_COMMANDS = [
+    {"command": "start", "description": "Начать работу"},
+    {"command": "login", "description": "Войти на сайт"},
+    {"command": "register", "description": "Создать аккаунт"},
+    {"command": "cancel", "description": "Отменить действие"},
+    {"command": "help", "description": "Показать команды"},
+]
+START_KEYBOARD = {
+    "keyboard": [[{"text": "Войти на сайт"}, {"text": "Создать аккаунт"}]],
+    "resize_keyboard": True,
+    "input_field_placeholder": "Выберите действие",
+}
+REMOVE_KEYBOARD = {"remove_keyboard": True}
 
 chats_awaiting_display_name: set[int] = set()
 http_client: httpx.AsyncClient | None = None
@@ -36,7 +49,10 @@ def is_bot_polling_configured() -> bool:
 
 
 def build_web_login_link(web_login_code: str | None) -> str:
-    if not WEB_BASE_URL:
+    parsed_base_url = urlsplit(WEB_BASE_URL)
+    if parsed_base_url.scheme not in {"http", "https"} or not parsed_base_url.netloc:
+        return ""
+    if parsed_base_url.hostname in {"localhost", "127.0.0.1", "::1"}:
         return ""
     if not web_login_code:
         return WEB_BASE_URL
@@ -74,8 +90,24 @@ async def call_telegram_api(method: str, payload: dict):
     return data.get("result")
 
 
-async def send_telegram_message(chat_id: int, text: str) -> None:
-    await call_telegram_api("sendMessage", {"chat_id": chat_id, "text": text})
+async def send_telegram_message(chat_id: int, text: str, reply_markup: dict | None = None) -> None:
+    payload = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    await call_telegram_api("sendMessage", payload)
+
+
+def web_login_keyboard(login_url: str) -> dict:
+    return {"inline_keyboard": [[{"text": "Открыть сайт", "url": login_url}]]}
+
+
+async def start_registration(chat_id: int) -> None:
+    chats_awaiting_display_name.add(chat_id)
+    await send_telegram_message(
+        chat_id,
+        "Введите имя для аккаунта (от 2 до 80 символов). Для отмены отправьте /cancel.",
+        REMOVE_KEYBOARD,
+    )
 
 
 async def call_santa_api(path: str, payload: dict) -> dict:
@@ -106,6 +138,7 @@ async def handle_link_command(chat_id: int, code: str) -> None:
         await send_telegram_message(
             chat_id,
             "Telegram успешно привязан к вашему аккаунту Тайного Санты! Теперь уведомления будут приходить сюда.",
+            START_KEYBOARD,
         )
     except RuntimeError as error:
         await send_telegram_message(chat_id, f"Не удалось привязать аккаунт: {error}")
@@ -116,10 +149,20 @@ async def handle_login_command(chat_id: int) -> None:
     try:
         auth_result = await call_santa_api("/api/telegram/login", {"telegramChatId": chat_id})
         login_url = build_web_login_link(auth_result.get("webLoginCode"))
-        reply = "Ваш аккаунт найден."
-        if login_url:
-            reply += f"\nОдноразовая ссылка для входа в веб-приложение (действует 5 минут):\n{login_url}"
-        await send_telegram_message(chat_id, reply)
+        if not login_url:
+            await send_telegram_message(
+                chat_id,
+                "Аккаунт найден, но ссылка на сайт не настроена. Администратору нужно задать "
+                "SANTA_WEB_BASE_URL адресом, доступным с вашего устройства.",
+                START_KEYBOARD,
+            )
+            return
+
+        await send_telegram_message(
+            chat_id,
+            "Аккаунт найден. Нажмите кнопку ниже, чтобы войти на сайт. Ссылка действует 5 минут.",
+            web_login_keyboard(login_url),
+        )
     except RuntimeError as error:
         await send_telegram_message(
             chat_id,
@@ -139,10 +182,21 @@ async def handle_display_name_submission(chat_id: int, display_name: str) -> Non
             {"telegramChatId": chat_id, "displayName": display_name},
         )
         login_url = build_web_login_link(auth_result.get("webLoginCode"))
-        reply = f"Аккаунт «{display_name}» готов и привязан к Telegram!"
-        if login_url:
-            reply += f"\nОткройте приложение по одноразовой ссылке (действует 5 минут):\n{login_url}"
-        await send_telegram_message(chat_id, reply)
+        if not login_url:
+            await send_telegram_message(
+                chat_id,
+                f"Аккаунт «{display_name}» создан, но ссылка на сайт не настроена. "
+                "Администратору нужно задать SANTA_WEB_BASE_URL адресом, доступным с вашего устройства.",
+                START_KEYBOARD,
+            )
+            return
+
+        await send_telegram_message(
+            chat_id,
+            f"Аккаунт «{display_name}» создан. Нажмите кнопку ниже, чтобы войти на сайт. "
+            "Ссылка действует 5 минут.",
+            web_login_keyboard(login_url),
+        )
     except RuntimeError as error:
         await send_telegram_message(chat_id, f"Не удалось создать аккаунт: {error}")
 
@@ -159,16 +213,29 @@ async def handle_telegram_update(update: dict) -> None:
 
     command, argument = parse_command(text)
 
-    if command in ("/start", "/register"):
-        if command == "/start" and argument:
+    if text == "Войти на сайт":
+        await handle_login_command(chat_id)
+        return
+
+    if text == "Создать аккаунт":
+        await start_registration(chat_id)
+        return
+
+    if command == "/start":
+        if argument:
             await handle_link_command(chat_id, argument)
             return
 
-        chats_awaiting_display_name.add(chat_id)
+        chats_awaiting_display_name.discard(chat_id)
         await send_telegram_message(
             chat_id,
-            "Добро пожаловать в Тайного Санту! Введите ваше имя (от 2 до 80 символов) для регистрации или отправьте /login, если аккаунт уже создан:",
+            "Добро пожаловать в Тайного Санту! Выберите, что хотите сделать:",
+            START_KEYBOARD,
         )
+        return
+
+    if command == "/register":
+        await start_registration(chat_id)
         return
 
     if command == "/login":
@@ -177,7 +244,7 @@ async def handle_telegram_update(update: dict) -> None:
 
     if command == "/cancel":
         chats_awaiting_display_name.discard(chat_id)
-        await send_telegram_message(chat_id, "Действие отменено.")
+        await send_telegram_message(chat_id, "Действие отменено.", START_KEYBOARD)
         return
 
     if command == "/help":
@@ -187,6 +254,7 @@ async def handle_telegram_update(update: dict) -> None:
             "/start — регистрация или привязка по коду из профиля\n"
             "/login — получить ссылку для входа в веб-приложение\n"
             "/cancel — отменить ввод имени",
+            START_KEYBOARD,
         )
         return
 
@@ -223,6 +291,11 @@ async def lifespan(_: FastAPI):
     http_client = httpx.AsyncClient(timeout=10)
 
     if is_bot_polling_configured():
+        try:
+            await call_telegram_api("setMyCommands", {"commands": BOT_COMMANDS})
+        except Exception as error:
+            logger.warning("Could not register Telegram commands: %s", error)
+
         polling_task = asyncio.create_task(poll_telegram_updates())
         logger.info("Telegram polling started")
     else:
@@ -251,6 +324,7 @@ async def health():
         "status": "ok",
         "telegramConfigured": bool(TELEGRAM_BOT_TOKEN),
         "secretConfigured": bool(INTERNAL_SECRET),
+        "webBaseConfigured": bool(build_web_login_link(None)),
     }
 
 
