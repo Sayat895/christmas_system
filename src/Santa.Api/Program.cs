@@ -1,16 +1,21 @@
-using Santa.Api;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
-using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
+using Santa.Api;
+
+const string CorsPolicyName = "frontend";
+const int MinimumJwtKeyBytes = 32;
 
 var builder = WebApplication.CreateBuilder(args);
+
 builder.Services.AddControllers();
 builder.Services.AddMemoryCache();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddHttpContextAccessor();
+
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton<SecretSantaDrawService>();
 builder.Services.AddScoped<SantaGroupService>();
@@ -22,67 +27,17 @@ builder.Services.AddScoped<EmailTestService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<IPasswordHasher<UserAccount>, PasswordHasher<UserAccount>>();
-builder.Services.AddHttpClient<INotificationClient, PythonNotificationClient>(httpClient =>
+builder.Services.AddHttpClient<INotificationClient, WebhookNotificationClient>(httpClient =>
     httpClient.Timeout = TimeSpan.FromSeconds(5));
 
-var jwtSigningKey = builder.Configuration["JWT_SIGNING_KEY"] ?? builder.Configuration["Jwt:SigningKey"];
-if (string.IsNullOrWhiteSpace(jwtSigningKey) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
+ConfigureJwtAuthentication(builder);
+
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+if (allowedOrigins.Length > 0)
 {
-    throw new InvalidOperationException("Задайте JWT_SIGNING_KEY длиной не менее 32 байт.");
+    builder.Services.AddCors(options => options.AddPolicy(CorsPolicyName, policy =>
+        policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 }
-
-var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "Santa.Api";
-var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "Santa.Web";
-var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSigningKey));
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = async context =>
-            {
-                if (!Guid.TryParse(
-                    context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier),
-                    out var userId))
-                {
-                    context.Fail("Токен не связан с аккаунтом.");
-                    return;
-                }
-
-                var santaDbContext = context.HttpContext.RequestServices.GetRequiredService<SantaDbContext>();
-                var accountExists = await santaDbContext.UserAccounts
-                    .AnyAsync(account => account.Id == userId, context.HttpContext.RequestAborted);
-                if (!accountExists)
-                {
-                    context.Fail("Аккаунт удалён.");
-                }
-            }
-        };
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = jwtIssuer,
-            ValidateAudience = true,
-            ValidAudience = jwtAudience,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = signingKey,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromSeconds(30)
-        };
-    });
-builder.Services.AddAuthorization();
-builder.Services.AddSingleton(new JwtTokenService(signingKey, jwtIssuer, jwtAudience));
-
-var frontendOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
-{
-    if (frontendOrigins.Length > 0)
-    {
-        policy.WithOrigins(frontendOrigins);
-    }
-
-    policy.AllowAnyHeader().AllowAnyMethod();
-}));
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -105,8 +60,7 @@ if (!app.Services.GetRequiredService<IEmailSender>().IsConfigured)
 
 using (var scope = app.Services.CreateScope())
 {
-    var dbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
-    dbContext.Database.Migrate();
+    scope.ServiceProvider.GetRequiredService<SantaDbContext>().Database.Migrate();
 }
 
 app.UseExceptionHandler();
@@ -118,10 +72,66 @@ if (app.Environment.IsDevelopment())
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.UseCors("frontend");
+if (allowedOrigins.Length > 0)
+{
+    app.UseCors(CorsPolicyName);
+}
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+static void ConfigureJwtAuthentication(WebApplicationBuilder builder)
+{
+    var rawSigningKey = builder.Configuration["JWT_SIGNING_KEY"] ?? builder.Configuration["Jwt:SigningKey"];
+    if (string.IsNullOrWhiteSpace(rawSigningKey) || Encoding.UTF8.GetByteCount(rawSigningKey) < MinimumJwtKeyBytes)
+    {
+        throw new InvalidOperationException("Задайте JWT_SIGNING_KEY длиной не менее 32 байт.");
+    }
+
+    var issuer = builder.Configuration["Jwt:Issuer"] ?? "Santa.Api";
+    var audience = builder.Configuration["Jwt:Audience"] ?? "Santa.Web";
+    var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(rawSigningKey));
+
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            options.Events = new JwtBearerEvents
+            {
+                // Отзываем доступ сразу после удаления аккаунта, не дожидаясь истечения срока жизни JWT.
+                OnTokenValidated = async context =>
+                {
+                    if (!Guid.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+                    {
+                        context.Fail("Токен не связан с аккаунтом.");
+                        return;
+                    }
+
+                    var dbContext = context.HttpContext.RequestServices.GetRequiredService<SantaDbContext>();
+                    var accountExists = await dbContext.UserAccounts
+                        .AnyAsync(account => account.Id == userId, context.HttpContext.RequestAborted);
+                    if (!accountExists)
+                    {
+                        context.Fail("Аккаунт удалён.");
+                    }
+                }
+            };
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = issuer,
+                ValidateAudience = true,
+                ValidAudience = audience,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = signingKey,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30)
+            };
+        });
+
+    builder.Services.AddAuthorization();
+    builder.Services.AddSingleton(new JwtTokenService(signingKey, issuer, audience));
+}
 
 public partial class Program;

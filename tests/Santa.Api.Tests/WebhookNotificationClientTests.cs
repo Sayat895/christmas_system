@@ -4,10 +4,10 @@ using Santa.Api.Services;
 
 namespace Santa.Api.Tests;
 
-public sealed class PythonNotificationClientTests
+public sealed class WebhookNotificationClientTests
 {
     [Fact]
-    public async Task NotifyDrawCompleted_DoesNotThrowWhenBotReturnsAnError()
+    public async Task NotifyDrawCompleted_DoesNotThrowWhenWebhookReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -27,7 +27,7 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsFalseWhenBotReturnsAnError()
+    public async Task NotifyExchangeReminder_ReturnsFalseWhenWebhookReturnsAnError()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable))));
@@ -39,7 +39,7 @@ public sealed class PythonNotificationClientTests
     }
 
     [Fact]
-    public async Task NotifyExchangeReminder_ReturnsTrueWhenBotAcceptsTheRequest()
+    public async Task NotifyExchangeReminder_ReturnsTrueWhenWebhookAcceptsTheRequest()
     {
         using var httpClient = new HttpClient(new StubHttpMessageHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK))));
@@ -75,7 +75,7 @@ public sealed class PythonNotificationClientTests
         Assert.Equal(0, handler.RequestCount);
     }
 
-    private static PythonNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
+    private static WebhookNotificationClient CreateNotificationClient(HttpClient httpClient, string? endpoint)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -85,10 +85,10 @@ public sealed class PythonNotificationClientTests
             })
             .Build();
 
-        return new PythonNotificationClient(
+        return new WebhookNotificationClient(
             httpClient,
             configuration,
-            NullLogger<PythonNotificationClient>.Instance);
+            NullLogger<WebhookNotificationClient>.Instance);
     }
 
     private sealed class StubHttpMessageHandler(

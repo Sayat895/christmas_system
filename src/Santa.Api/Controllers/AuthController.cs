@@ -1,7 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Santa.Api.Contracts;
-using Santa.Api.Services;
 
 namespace Santa.Api.Controllers;
 
@@ -40,10 +38,10 @@ public sealed class AuthController(
     [Authorize]
     [HttpDelete("me")]
     public async Task<IActionResult> DeleteMe(
-        AccountDeletionRequest request,
-        CancellationToken cancellationToken)
+        [FromBody] AccountDeletionRequest? request = null,
+        CancellationToken cancellationToken = default)
     {
-        await accountDeletionService.Delete(request, cancellationToken);
+        await accountDeletionService.Delete(request ?? new AccountDeletionRequest(null), cancellationToken);
         return NoContent();
     }
 }

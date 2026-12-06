@@ -1,7 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
-using Santa.Api.Contracts;
-using Santa.Api.Services;
+using Microsoft.AspNetCore.Mvc;
 using QRCoder;
 
 namespace Santa.Api.Controllers;
@@ -58,18 +56,7 @@ public sealed class SantaGroupsController(SantaGroupService santaGroupService) :
         CancellationToken cancellationToken)
     {
         await santaGroupService.Details(groupId, cancellationToken);
-        if (string.IsNullOrWhiteSpace(url)
-            || url.Length > 2048
-            || !Uri.TryCreate(url, UriKind.Absolute, out var inviteUri)
-            || inviteUri.Scheme is not ("http" or "https"))
-        {
-            throw new ArgumentException("Укажите корректную ссылку-приглашение.");
-        }
-
-        using var qrGenerator = new QRCodeGenerator();
-        using var qrCodeData = qrGenerator.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
-        var svg = new SvgQRCode(qrCodeData).GetGraphic(8);
-        return Content(svg, "image/svg+xml");
+        return Content(GenerateInviteQrSvg(url), "image/svg+xml");
     }
 
     [HttpPost("{groupId:guid}/draw")]
@@ -135,5 +122,20 @@ public sealed class SantaGroupsController(SantaGroupService santaGroupService) :
     {
         await santaGroupService.RemoveExclusion(groupId, exclusionId, cancellationToken);
         return NoContent();
+    }
+
+    private static string GenerateInviteQrSvg(string? inviteUrl)
+    {
+        if (string.IsNullOrWhiteSpace(inviteUrl)
+            || inviteUrl.Length > 2_048
+            || !Uri.TryCreate(inviteUrl, UriKind.Absolute, out var parsedUri)
+            || parsedUri.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("Укажите корректную ссылку-приглашение.");
+        }
+
+        using var qrGenerator = new QRCodeGenerator();
+        using var qrCodeData = qrGenerator.CreateQrCode(inviteUrl, QRCodeGenerator.ECCLevel.M);
+        return new SvgQRCode(qrCodeData).GetGraphic(8);
     }
 }

@@ -11,37 +11,33 @@ public interface INotificationClient
     Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default);
 }
 
-public sealed class PythonNotificationClient(
+public sealed class WebhookNotificationClient(
     HttpClient httpClient,
     IConfiguration configuration,
-    ILogger<PythonNotificationClient> logger) : INotificationClient
+    ILogger<WebhookNotificationClient> logger) : INotificationClient
 {
-    public async Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default)
-    {
-        await Send("draw.completed", groupId, null, cancellationToken);
-    }
+    public Task NotifyDrawCompleted(Guid groupId, CancellationToken cancellationToken = default) =>
+        SendWebhookEvent("draw.completed", groupId, null, cancellationToken);
 
-    public async Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default)
-    {
-        await Send("chat.message", groupId, recipientId, cancellationToken);
-    }
+    public Task NotifyChatMessage(Guid groupId, Guid recipientId, CancellationToken cancellationToken = default) =>
+        SendWebhookEvent("chat.message", groupId, recipientId, cancellationToken);
 
     public Task<bool> NotifyExchangeReminder(Guid groupId, CancellationToken cancellationToken = default) =>
-        Send("exchange.reminder", groupId, null, cancellationToken);
+        SendWebhookEvent("exchange.reminder", groupId, null, cancellationToken);
 
-    private async Task<bool> Send(
+    private async Task<bool> SendWebhookEvent(
         string eventName,
         Guid groupId,
         Guid? recipientId,
         CancellationToken cancellationToken)
     {
-        var endpointSetting = configuration["Notifications:Url"];
-        if (string.IsNullOrWhiteSpace(endpointSetting))
+        var endpointUrl = configuration["Notifications:Url"];
+        if (string.IsNullOrWhiteSpace(endpointUrl))
         {
             return false;
         }
 
-        if (!Uri.TryCreate(endpointSetting, UriKind.Absolute, out var endpoint)
+        if (!Uri.TryCreate(endpointUrl, UriKind.Absolute, out var endpoint)
             || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
         {
             logger.LogError("Notification URL is not a valid HTTP endpoint");
@@ -50,7 +46,7 @@ public sealed class PythonNotificationClient(
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = JsonContent.Create(new NotificationPayload(eventName, groupId, recipientId))
+            Content = JsonContent.Create(new WebhookNotificationPayload(eventName, groupId, recipientId))
         };
 
         var sharedSecret = configuration["Notifications:Secret"];
@@ -67,15 +63,15 @@ public sealed class PythonNotificationClient(
         }
         catch (HttpRequestException exception)
         {
-            logger.LogWarning(exception, "Notification {EventName} failed for group {GroupId}", eventName, groupId);
+            logger.LogWarning(exception, "Webhook notification {EventName} failed for group {GroupId}", eventName, groupId);
             return false;
         }
         catch (OperationCanceledException exception)
         {
-            logger.LogWarning(exception, "Notification {EventName} timed out for group {GroupId}", eventName, groupId);
+            logger.LogWarning(exception, "Webhook notification {EventName} timed out for group {GroupId}", eventName, groupId);
             return false;
         }
     }
 
-    private sealed record NotificationPayload(string Event, Guid GroupId, Guid? RecipientId);
+    private sealed record WebhookNotificationPayload(string Event, Guid GroupId, Guid? RecipientId);
 }

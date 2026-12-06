@@ -1,5 +1,3 @@
-using Santa.Api.Domain;
-
 namespace Santa.Api.Services;
 
 public sealed class SecretSantaDrawService
@@ -24,12 +22,14 @@ public sealed class SecretSantaDrawService
             .Where(exclusion => participantSet.Contains(exclusion.GiverId) && participantSet.Contains(exclusion.RecipientId))
             .GroupBy(exclusion => exclusion.GiverId)
             .ToDictionary(group => group.Key, group => group.Select(exclusion => exclusion.RecipientId).ToHashSet());
-        var recipientToGiver = new Dictionary<Guid, Guid>();
-        var randomizedParticipants = Shuffle(participants);
 
-        foreach (var giverId in randomizedParticipants)
+        // Перемешиваем участников для случайности, а паросочетание ищем алгоритмом Куна, чтобы не зависать на сложных исключениях.
+        var shuffledParticipants = Shuffle(participants);
+        var recipientToGiver = new Dictionary<Guid, Guid>(shuffledParticipants.Length);
+
+        foreach (var giverId in shuffledParticipants)
         {
-            if (!TryAssignRecipient(giverId, randomizedParticipants, excludedRecipientsByGiver, recipientToGiver, []))
+            if (!TryAssignRecipient(giverId, shuffledParticipants, excludedRecipientsByGiver, recipientToGiver, []))
             {
                 throw new DrawException("При заданных исключениях составить жеребьёвку невозможно.");
             }
@@ -40,20 +40,22 @@ public sealed class SecretSantaDrawService
 
     private static bool TryAssignRecipient(
         Guid giverId,
-        IReadOnlyCollection<Guid> participantIds,
+        IReadOnlyCollection<Guid> candidateRecipients,
         IReadOnlyDictionary<Guid, HashSet<Guid>> excludedRecipientsByGiver,
         IDictionary<Guid, Guid> recipientToGiver,
         HashSet<Guid> visitedRecipients)
     {
-        foreach (var recipientId in participantIds)
+        foreach (var recipientId in candidateRecipients)
         {
-            if (recipientId == giverId || IsExcluded(giverId, recipientId, excludedRecipientsByGiver) || !visitedRecipients.Add(recipientId))
+            if (recipientId == giverId
+                || IsExcluded(giverId, recipientId, excludedRecipientsByGiver)
+                || !visitedRecipients.Add(recipientId))
             {
                 continue;
             }
 
-            if (!recipientToGiver.TryGetValue(recipientId, out var previousGiverId)
-                || TryAssignRecipient(previousGiverId, participantIds, excludedRecipientsByGiver, recipientToGiver, visitedRecipients))
+            if (!recipientToGiver.TryGetValue(recipientId, out var currentGiverId)
+                || TryAssignRecipient(currentGiverId, candidateRecipients, excludedRecipientsByGiver, recipientToGiver, visitedRecipients))
             {
                 recipientToGiver[recipientId] = giverId;
                 return true;
@@ -72,13 +74,13 @@ public sealed class SecretSantaDrawService
 
     private static Guid[] Shuffle(IReadOnlyCollection<Guid> participantIds)
     {
-        var shuffledIds = participantIds.ToArray();
-        for (var lastIndex = shuffledIds.Length - 1; lastIndex > 0; lastIndex--)
+        var shuffled = participantIds.ToArray();
+        for (var i = shuffled.Length - 1; i > 0; i--)
         {
-            var randomIndex = Random.Shared.Next(lastIndex + 1);
-            (shuffledIds[lastIndex], shuffledIds[randomIndex]) = (shuffledIds[randomIndex], shuffledIds[lastIndex]);
+            var swapIndex = Random.Shared.Next(i + 1);
+            (shuffled[i], shuffled[swapIndex]) = (shuffled[swapIndex], shuffled[i]);
         }
 
-        return shuffledIds;
+        return shuffled;
     }
 }

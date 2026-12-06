@@ -3,17 +3,17 @@ using System.ComponentModel.DataAnnotations;
 namespace Santa.Api.Contracts;
 
 public sealed record RegisterRequest(
-    [param: Required, EmailAddress, StringLength(254)] string Email,
-    [param: Required, StringLength(80, MinimumLength = 2)] string DisplayName,
-    [param: Required, StringLength(128, MinimumLength = 10)] string Password);
+    [param: Required(ErrorMessage = "Укажите email."), EmailAddress(ErrorMessage = "Введите корректный email."), StringLength(254, ErrorMessage = "Email не должен превышать 254 символа.")] string Email,
+    [param: Required(ErrorMessage = "Укажите имя."), StringLength(80, MinimumLength = 2, ErrorMessage = "Имя должно содержать от 2 до 80 символов.")] string DisplayName,
+    [param: Required(ErrorMessage = "Укажите пароль."), StringLength(128, MinimumLength = 10, ErrorMessage = "Пароль должен содержать от 10 до 128 символов.")] string Password);
 
 public sealed record LoginRequest(
-    [param: Required, EmailAddress, StringLength(254)] string Email,
-    [param: Required, StringLength(128, MinimumLength = 10)] string Password);
+    [param: Required(ErrorMessage = "Укажите email."), EmailAddress(ErrorMessage = "Введите корректный email."), StringLength(254, ErrorMessage = "Email не должен превышать 254 символа.")] string Email,
+    [param: Required(ErrorMessage = "Укажите пароль."), StringLength(128, MinimumLength = 10, ErrorMessage = "Пароль должен содержать от 10 до 128 символов.")] string Password);
 
 public sealed record UpdateProfileRequest(
-    [param: Required, StringLength(80, MinimumLength = 2)] string DisplayName,
-    [param: StringLength(2048)] string? AvatarUrl);
+    [param: Required(ErrorMessage = "Укажите имя."), StringLength(80, MinimumLength = 2, ErrorMessage = "Имя должно содержать от 2 до 80 символов.")] string DisplayName,
+    [param: StringLength(2048, ErrorMessage = "Ссылка на аватар не должна превышать 2048 символов.")] string? AvatarUrl);
 
 public sealed record UserProfileResponse(Guid Id, string Email, string DisplayName, string? AvatarUrl);
 

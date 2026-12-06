@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace Santa.Api.Contracts;
 
 public sealed record SendAnonymousMessageRequest(
-    [param: Required, StringLength(2_000, MinimumLength = 1)] string Text);
+    [param: Required(ErrorMessage = "Введите текст сообщения."), StringLength(2_000, MinimumLength = 1, ErrorMessage = "Сообщение должно содержать от 1 до 2000 символов.")] string Text);
 
 public sealed record ChatConversationResponse(
     Guid AssignmentId,

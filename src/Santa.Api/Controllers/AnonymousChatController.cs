@@ -1,7 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Santa.Api.Contracts;
-using Santa.Api.Services;
 
 namespace Santa.Api.Controllers;
 

@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Santa.Api.Services;
 
 namespace Santa.Api.Controllers;
 
@@ -30,8 +29,16 @@ public sealed class NotificationsController(
     public async Task<IActionResult> TestEmail(CancellationToken cancellationToken)
     {
         var result = await emailTestService.Send(cancellationToken);
-        if (!result.IsConfigured) return StatusCode(StatusCodes.Status503ServiceUnavailable, result);
-        if (result.RateLimited) return StatusCode(StatusCodes.Status429TooManyRequests, result);
+        if (!result.IsConfigured)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, result);
+        }
+
+        if (result.RateLimited)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, result);
+        }
+
         return result.Accepted
             ? Ok(result)
             : StatusCode(StatusCodes.Status502BadGateway, result);

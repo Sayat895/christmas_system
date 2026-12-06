@@ -83,11 +83,13 @@ public sealed class AccountDeletionServiceTests
     public async Task Delete_RequiresAnActiveSuccessorBeforePreservingAnOrganizerGroup()
     {
         var user = NewUser("organizer@example.com");
+        var participant = NewUser("participant@example.com");
         var group = NewGroup(user.Id, DateTime.UtcNow.Date.AddDays(2));
         group.Members.Add(NewMember(group.Id, user.Id, "Organizer"));
+        group.Members.Add(NewMember(group.Id, participant.Id, "Participant"));
 
         await using var dbContext = CreateDbContext();
-        dbContext.UserAccounts.Add(user);
+        dbContext.UserAccounts.AddRange(user, participant);
         dbContext.SantaGroups.Add(group);
         await dbContext.SaveChangesAsync();
 
@@ -98,6 +100,28 @@ public sealed class AccountDeletionServiceTests
         Assert.Contains("нового организатора", exception.Message, StringComparison.OrdinalIgnoreCase);
         Assert.True(await dbContext.UserAccounts.AnyAsync(account => account.Id == user.Id));
         Assert.True(await dbContext.SantaGroups.AnyAsync(item => item.Id == group.Id));
+    }
+
+    [Fact]
+    public async Task Delete_RemovesSoloOrganizerGroupEvenWithinAWeekOfExchange()
+    {
+        var soloOrganizer = NewUser("solo@example.com");
+        var soloGroup = NewGroup(soloOrganizer.Id, DateTime.UtcNow.Date.AddDays(1));
+        soloGroup.Members.Add(NewMember(soloGroup.Id, soloOrganizer.Id, "Solo"));
+
+        await using var dbContext = CreateDbContext();
+        dbContext.UserAccounts.Add(soloOrganizer);
+        dbContext.SantaGroups.Add(soloGroup);
+        await dbContext.SaveChangesAsync();
+
+        var service = CreateService(dbContext, soloOrganizer.Id);
+        var impact = await service.GetImpact(CancellationToken.None);
+        Assert.False(Assert.Single(impact.Groups).WillBePreserved);
+
+        await service.Delete(new AccountDeletionRequest(null), CancellationToken.None);
+
+        Assert.False(await dbContext.UserAccounts.AnyAsync(account => account.Id == soloOrganizer.Id));
+        Assert.False(await dbContext.SantaGroups.AnyAsync(item => item.Id == soloGroup.Id));
     }
 
     [Fact]

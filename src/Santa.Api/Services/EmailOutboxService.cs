@@ -10,20 +10,66 @@ public interface IEmailSender
 {
     bool IsConfigured { get; }
 
-    Task Send(string recipient, string subject, string body, CancellationToken cancellationToken);
+    Task Send(string recipientEmail, string subject, string body, CancellationToken cancellationToken);
 }
 
-public sealed class SmtpEmailSender : IEmailSender
+public sealed class SmtpEmailSender(IConfiguration configuration) : IEmailSender
 {
-    private readonly EmailSettings? settings;
+    private readonly SmtpSettings? settings = ParseSettings(configuration);
 
-    public SmtpEmailSender(IConfiguration configuration)
+    public bool IsConfigured => settings is not null;
+
+    public async Task Send(string recipientEmail, string subject, string body, CancellationToken cancellationToken)
+    {
+        if (settings is null)
+        {
+            throw new InvalidOperationException("SMTP не настроен.");
+        }
+
+        var message = BuildMimeMessage(settings, recipientEmail, subject, body);
+
+        try
+        {
+            using var client = new SmtpClient();
+            var socketOptions = settings.UseSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
+            await client.ConnectAsync(settings.Host, settings.Port, socketOptions, cancellationToken);
+
+            if (!string.IsNullOrWhiteSpace(settings.Username) && settings.Password is not null)
+            {
+                await client.AuthenticateAsync(settings.Username, settings.Password, cancellationToken);
+            }
+
+            await client.SendAsync(message, cancellationToken);
+            await client.DisconnectAsync(true, cancellationToken);
+        }
+        catch (Exception exception) when (exception is SmtpCommandException
+            or SmtpProtocolException
+            or IOException
+            or SocketException
+            or MailKit.Security.AuthenticationException
+            or System.Security.Authentication.AuthenticationException)
+        {
+            throw new EmailDeliveryException("SMTP-сервер не принял письмо.", exception);
+        }
+    }
+
+    private static MimeMessage BuildMimeMessage(SmtpSettings settings, string recipientEmail, string subject, string body)
+    {
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress(settings.FromName, settings.FromAddress.Address));
+        message.To.Add(MailboxAddress.Parse(recipientEmail));
+        message.Subject = subject;
+        message.Body = new TextPart("plain") { Text = body };
+        return message;
+    }
+
+    private static SmtpSettings? ParseSettings(IConfiguration configuration)
     {
         var host = configuration["Email:SmtpHost"];
         var fromAddress = configuration["Email:FromAddress"];
         if (string.IsNullOrWhiteSpace(host) && string.IsNullOrWhiteSpace(fromAddress))
         {
-            return;
+            return null;
         }
 
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromAddress))
@@ -43,73 +89,44 @@ public sealed class SmtpEmailSender : IEmailSender
             throw new InvalidOperationException("Email:Username и Email:Password нужно задать вместе.");
         }
 
-        var portSetting = configuration["Email:SmtpPort"];
-        var port = 587;
-        if (!string.IsNullOrWhiteSpace(portSetting)
-            && (!int.TryParse(portSetting, out port) || port is < 1 or > 65_535))
+        var port = ParsePort(configuration["Email:SmtpPort"]);
+        var useSsl = ParseUseSsl(configuration["Email:UseSsl"]);
+        var fromName = configuration["Email:FromName"] ?? "Тайный Санта";
+
+        return new SmtpSettings(host, port, username, password, parsedFrom, fromName, useSsl);
+    }
+
+    private static int ParsePort(string? rawPort)
+    {
+        if (string.IsNullOrWhiteSpace(rawPort))
+        {
+            return 587;
+        }
+
+        if (!int.TryParse(rawPort, out var port) || port is < 1 or > 65_535)
         {
             throw new InvalidOperationException("Email:SmtpPort должен быть целым числом от 1 до 65535.");
         }
 
-        var useSslSetting = configuration["Email:UseSsl"];
-        if (!string.IsNullOrWhiteSpace(useSslSetting) && !bool.TryParse(useSslSetting, out _))
+        return port;
+    }
+
+    private static bool ParseUseSsl(string? rawUseSsl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUseSsl))
+        {
+            return false;
+        }
+
+        if (!bool.TryParse(rawUseSsl, out var useSsl))
         {
             throw new InvalidOperationException("Email:UseSsl должен иметь значение true или false.");
         }
 
-        var useSsl = bool.TryParse(useSslSetting, out var parsedUseSsl) && parsedUseSsl;
-        settings = new EmailSettings(
-            host,
-            port,
-            username,
-            password,
-            parsedFrom,
-            configuration["Email:FromName"] ?? "Тайный Санта",
-            useSsl);
+        return useSsl;
     }
 
-    public bool IsConfigured => settings is not null;
-
-    public async Task Send(string recipient, string subject, string body, CancellationToken cancellationToken)
-    {
-        if (settings is null)
-        {
-            throw new InvalidOperationException("SMTP не настроен.");
-        }
-
-        try
-        {
-            var email = new MimeMessage();
-            email.From.Add(new MailboxAddress(settings.FromName, settings.FromAddress.Address));
-            email.To.Add(MailboxAddress.Parse(recipient));
-            email.Subject = subject;
-            email.Body = new TextPart("plain") { Text = body };
-
-            using var client = new SmtpClient();
-            var socketOptions = settings.UseSsl
-                ? SecureSocketOptions.SslOnConnect
-                : SecureSocketOptions.StartTls;
-            await client.ConnectAsync(settings.Host, settings.Port, socketOptions, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(settings.Username) && settings.Password is not null)
-            {
-                await client.AuthenticateAsync(settings.Username, settings.Password, cancellationToken);
-            }
-
-            await client.SendAsync(email, cancellationToken);
-            await client.DisconnectAsync(true, cancellationToken);
-        }
-        catch (Exception exception) when (exception is SmtpCommandException
-            or SmtpProtocolException
-            or IOException
-            or SocketException
-            or MailKit.Security.AuthenticationException
-            or System.Security.Authentication.AuthenticationException)
-        {
-            throw new EmailDeliveryException("SMTP-сервер не принял письмо.", exception);
-        }
-    }
-
-    private sealed record EmailSettings(
+    private sealed record SmtpSettings(
         string Host,
         int Port,
         string? Username,
@@ -122,10 +139,13 @@ public sealed class SmtpEmailSender : IEmailSender
 public sealed class EmailDeliveryException(string message, Exception innerException) : Exception(message, innerException);
 
 public sealed class EmailOutboxService(
-    SantaDbContext santaDbContext,
+    SantaDbContext dbContext,
     IEmailSender emailSender,
     ILogger<EmailOutboxService> logger)
 {
+    private const int BatchSize = 20;
+    private const int MaxStoredErrorLength = 1_000;
+
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromMinutes(1),
@@ -141,35 +161,45 @@ public sealed class EmailOutboxService(
             return;
         }
 
-        var now = DateTime.UtcNow;
-        var pendingEmails = await santaDbContext.EmailOutboxMessages
-            .Where(email => email.SentAtUtc == null && email.NextAttemptAtUtc <= now)
+        var nowUtc = DateTime.UtcNow;
+        var pendingEmails = await dbContext.EmailOutboxMessages
+            .Where(email => email.SentAtUtc == null && email.NextAttemptAtUtc <= nowUtc)
             .OrderBy(email => email.CreatedAtUtc)
-            .Take(20)
+            .Take(BatchSize)
             .ToListAsync(cancellationToken);
+
+        if (pendingEmails.Count == 0)
+        {
+            return;
+        }
 
         foreach (var email in pendingEmails)
         {
-            try
-            {
-                await emailSender.Send(email.RecipientEmail, email.Subject, email.Body, cancellationToken);
-                email.SentAtUtc = DateTime.UtcNow;
-                email.LastError = null;
-            }
-            catch (EmailDeliveryException exception)
-            {
-                email.AttemptCount++;
-                var retryDelay = RetryDelays[Math.Min(email.AttemptCount - 1, RetryDelays.Length - 1)];
-                email.NextAttemptAtUtc = DateTime.UtcNow.Add(retryDelay);
-                email.LastError = exception.Message[..Math.Min(exception.Message.Length, 1_000)];
-                logger.LogWarning(
-                    exception,
-                    "Email outbox message {EmailId} could not be delivered; attempt {AttemptCount}",
-                    email.Id,
-                    email.AttemptCount);
-            }
+            await DeliverOrScheduleRetry(email, cancellationToken);
         }
 
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task DeliverOrScheduleRetry(EmailOutboxMessage email, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await emailSender.Send(email.RecipientEmail, email.Subject, email.Body, cancellationToken);
+            email.SentAtUtc = DateTime.UtcNow;
+            email.LastError = null;
+        }
+        catch (EmailDeliveryException exception)
+        {
+            email.AttemptCount++;
+            var retryDelay = RetryDelays[Math.Min(email.AttemptCount - 1, RetryDelays.Length - 1)];
+            email.NextAttemptAtUtc = DateTime.UtcNow.Add(retryDelay);
+            email.LastError = exception.Message[..Math.Min(exception.Message.Length, MaxStoredErrorLength)];
+            logger.LogWarning(
+                exception,
+                "Email outbox message {EmailId} could not be delivered; attempt {AttemptCount}",
+                email.Id,
+                email.AttemptCount);
+        }
     }
 }

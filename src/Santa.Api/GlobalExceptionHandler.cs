@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
-using Santa.Api.Domain;
 
 namespace Santa.Api;
 
@@ -8,7 +7,7 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        var (status, title) = exception switch
+        var (statusCode, title) = exception switch
         {
             DrawException => (StatusCodes.Status422UnprocessableEntity, "Жеребьёвка невозможна"),
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "Требуется авторизация"),
@@ -18,12 +17,18 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
             ArgumentException => (StatusCodes.Status400BadRequest, "Некорректный запрос"),
             _ => (StatusCodes.Status500InternalServerError, "Внутренняя ошибка")
         };
-        httpContext.Response.StatusCode = status;
+
+        httpContext.Response.StatusCode = statusCode;
         return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {
             HttpContext = httpContext,
             Exception = exception,
-            ProblemDetails = new ProblemDetails { Status = status, Title = title, Detail = status < 500 ? exception.Message : null }
+            ProblemDetails = new ProblemDetails
+            {
+                Status = statusCode,
+                Title = title,
+                Detail = statusCode < StatusCodes.Status500InternalServerError ? exception.Message : null
+            }
         });
     }
 }

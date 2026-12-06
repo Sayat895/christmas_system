@@ -2,7 +2,6 @@ namespace Santa.Api.Services;
 
 public sealed class SantaScheduler(
     IServiceScopeFactory scopeFactory,
-    SecretSantaDrawService drawService,
     INotificationClient notificationClient,
     ILogger<SantaScheduler> logger) : BackgroundService
 {
@@ -14,7 +13,7 @@ public sealed class SantaScheduler(
         {
             try
             {
-                await ProcessDueGroups(stoppingToken);
+                await RunScheduledTasks(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -29,121 +28,78 @@ public sealed class SantaScheduler(
         }
     }
 
-    private async Task ProcessDueGroups(CancellationToken cancellationToken)
+    private async Task RunScheduledTasks(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
-        var santaDbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
-        var appNotificationService = scope.ServiceProvider.GetRequiredService<AppNotificationService>();
+        var dbContext = scope.ServiceProvider.GetRequiredService<SantaDbContext>();
+        var groupService = scope.ServiceProvider.GetRequiredService<SantaGroupService>();
+        var notificationService = scope.ServiceProvider.GetRequiredService<AppNotificationService>();
         var emailOutboxService = scope.ServiceProvider.GetRequiredService<EmailOutboxService>();
-        var currentTime = DateTime.UtcNow;
-        var dueGroups = await santaDbContext.SantaGroups
+
+        var nowUtc = DateTime.UtcNow;
+        await DrawDueGroups(dbContext, groupService, nowUtc, cancellationToken);
+        await SendUpcomingExchangeReminders(dbContext, notificationService, nowUtc, cancellationToken);
+        await emailOutboxService.SendPending(cancellationToken);
+    }
+
+    private async Task DrawDueGroups(
+        SantaDbContext dbContext,
+        SantaGroupService groupService,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var dueGroups = await dbContext.SantaGroups
             .AsSplitQuery()
             .Include(group => group.Members)
             .Include(group => group.Exclusions)
-            .Where(group => group.DrawnAt == null && group.DrawDate <= currentTime)
+            .Where(group => group.DrawnAt == null && group.DrawDate <= nowUtc)
             .ToListAsync(cancellationToken);
 
         foreach (var group in dueGroups)
         {
-            await DrawGroupIfStillPending(group, santaDbContext, appNotificationService, cancellationToken);
-        }
-
-        await SendExchangeReminders(santaDbContext, appNotificationService, currentTime, cancellationToken);
-        await emailOutboxService.SendPending(cancellationToken);
-    }
-
-    private async Task DrawGroupIfStillPending(
-        SantaGroup group,
-        SantaDbContext santaDbContext,
-        AppNotificationService appNotificationService,
-        CancellationToken cancellationToken)
-    {
-        await using var transaction = await santaDbContext.Database.BeginTransactionAsync(cancellationToken);
-        await santaDbContext.Entry(group).ReloadAsync(cancellationToken);
-        if (group.DrawnAt is not null)
-        {
-            return;
-        }
-
-        try
-        {
-            var assignments = drawService.Draw(
-                group.Members.Select(member => member.Id).ToArray(),
-                group.Exclusions.Select(exclusion => (exclusion.GiverId, exclusion.RecipientId)));
-
-            foreach (var (giverId, recipientId) in assignments)
+            try
             {
-                santaDbContext.DrawAssignments.Add(new DrawAssignment
-                {
-                    GroupId = group.Id,
-                    GiverId = giverId,
-                    RecipientId = recipientId
-                });
+                await groupService.TryDrawScheduledGroup(group, cancellationToken);
             }
-
-            group.DrawnAt = DateTime.UtcNow;
-            await appNotificationService.AddForGroupMembers(
-                group,
-                "draw-completed",
-                "Жеребьёвка проведена",
-                $"Жеребьёвка в группе «{group.Name}» завершена. Откройте группу, чтобы узнать своего получателя.",
-                $"draw-completed:{group.Id}",
-                cancellationToken);
-            await santaDbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            await notificationClient.NotifyDrawCompleted(group.Id, cancellationToken);
-        }
-        catch (DrawException exception)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            santaDbContext.ChangeTracker.Clear();
-            logger.LogWarning(exception, "Automatic draw is impossible for group {GroupId}", group.Id);
-        }
-        catch (DbUpdateException exception)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            santaDbContext.ChangeTracker.Clear();
-            var drawCompletedByAnotherWorker = await santaDbContext.SantaGroups
-                .AsNoTracking()
-                .AnyAsync(santaGroup => santaGroup.Id == group.Id && santaGroup.DrawnAt != null, cancellationToken);
-
-            if (drawCompletedByAnotherWorker)
+            catch (DrawException exception)
             {
-                logger.LogInformation("Group {GroupId} was drawn by another worker", group.Id);
+                dbContext.ChangeTracker.Clear();
+                logger.LogWarning(exception, "Automatic draw skipped for group {GroupId}", group.Id);
             }
-            else
+            catch (DbUpdateException exception)
             {
-                logger.LogError(exception, "Automatic draw could not be saved for group {GroupId}", group.Id);
+                logger.LogError(exception, "Automatic draw failed to persist for group {GroupId}", group.Id);
             }
         }
     }
 
-    private async Task SendExchangeReminders(
-        SantaDbContext santaDbContext,
-        AppNotificationService appNotificationService,
-        DateTime currentTime,
+    private async Task SendUpcomingExchangeReminders(
+        SantaDbContext dbContext,
+        AppNotificationService notificationService,
+        DateTime nowUtc,
         CancellationToken cancellationToken)
     {
-        var today = currentTime.Date;
-        var reminderGroups = await santaDbContext.SantaGroups
+        var todayUtc = nowUtc.Date;
+        var groupsDueForReminder = await dbContext.SantaGroups
             .Include(group => group.Members)
             .Where(group => !group.ReminderSent
-                && group.GiftExchangeDate.Date >= today
-                && group.GiftExchangeDate.Date <= today.AddDays(1)
-                && group.DrawnAt != null)
+                && group.DrawnAt != null
+                && group.GiftExchangeDate.Date >= todayUtc
+                && group.GiftExchangeDate.Date <= todayUtc.AddDays(1))
             .ToListAsync(cancellationToken);
 
-        foreach (var group in reminderGroups)
+        foreach (var group in groupsDueForReminder)
         {
-            await appNotificationService.AddForGroupMembers(
+            await notificationService.AddForGroupMembers(
                 group,
                 "exchange-reminder",
                 "Скоро обмен подарками",
                 $"Обмен в группе «{group.Name}» состоится {group.GiftExchangeDate:dd.MM.yyyy}. Пора подготовить подарок!",
                 $"exchange-reminder:{group.Id}",
                 cancellationToken);
+
             group.ReminderSent = true;
-            await santaDbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             await notificationClient.NotifyExchangeReminder(group.Id, cancellationToken);
         }
     }

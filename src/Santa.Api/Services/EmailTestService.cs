@@ -1,16 +1,15 @@
 using Microsoft.Extensions.Caching.Memory;
-using Santa.Api.Contracts;
 
 namespace Santa.Api.Services;
 
 public sealed class EmailTestService(
-    SantaDbContext santaDbContext,
+    SantaDbContext dbContext,
     ICurrentUserService currentUserService,
     IEmailSender emailSender,
     IMemoryCache memoryCache,
     ILogger<EmailTestService> logger)
 {
-    private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan CooldownPeriod = TimeSpan.FromMinutes(1);
 
     public async Task<EmailTestResponse> Send(CancellationToken cancellationToken)
     {
@@ -19,17 +18,18 @@ public sealed class EmailTestService(
             return new EmailTestResponse(false, false, false, "SMTP не настроен на сервере.");
         }
 
-        var user = await santaDbContext.UserAccounts
+        var user = await dbContext.UserAccounts
             .AsNoTracking()
             .SingleOrDefaultAsync(account => account.Id == currentUserService.UserId, cancellationToken)
             ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
-        var cacheKey = $"email-test:{user.Id}";
-        if (memoryCache.TryGetValue(cacheKey, out _))
+
+        var cooldownKey = $"email-test:{user.Id}";
+        if (memoryCache.TryGetValue(cooldownKey, out _))
         {
             return new EmailTestResponse(true, false, true, "Повторная проверка будет доступна через минуту.");
         }
 
-        memoryCache.Set(cacheKey, true, RateLimitWindow);
+        memoryCache.Set(cooldownKey, true, CooldownPeriod);
         try
         {
             await emailSender.Send(

@@ -14,13 +14,18 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Secret Santa Circle, главная"><span class="brand-mark">✳</span><span>Secret Santa<span class="brand-light"> Circle</span></span></a>
-      <button class="button button-quiet button-small notification-open" id="notifications-open" type="button" aria-label="Уведомления" hidden>
-        Уведомления<span class="notification-count" id="notification-count" hidden></span>
-      </button>
-      <button class="button button-quiet button-small" id="profile-open" type="button" hidden>Профиль</button>
-      <button class="button button-quiet button-small" id="logout" type="button" hidden>Выйти</button>
-      <button class="button button-quiet button-small" id="settings-open" type="button" aria-label="Настройки API">Настройки</button>
+      <a class="brand" href="/" aria-label="Secret Santa Circle, главная">
+        <span class="brand-mark">✳</span>
+        <span>Secret Santa<span class="brand-light"> Circle</span></span>
+      </a>
+      <nav class="topbar-actions" aria-label="Навигация аккаунта">
+        <button class="button button-quiet button-small notification-open" id="notifications-open" type="button" aria-label="Уведомления" hidden>
+          Уведомления<span class="notification-count" id="notification-count" hidden></span>
+        </button>
+        <button class="button button-quiet button-small" id="profile-open" type="button" hidden>Профиль</button>
+        <button class="button button-quiet button-small" id="logout" type="button" hidden>Выйти</button>
+        <button class="button button-quiet button-small" id="settings-open" type="button" aria-label="Настройки API">Настройки</button>
+      </nav>
     </header>
     <div class="garland" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <main id="app" class="main-content" aria-live="polite">
@@ -31,11 +36,17 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="settings-dialog" class="dialog">
     <form id="settings-form" class="dialog-card">
-      <div class="dialog-heading"><div><p class="eyebrow">Подключение</p><h2>Настройки API</h2></div><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></div>
+      <div class="dialog-heading">
+        <div><p class="eyebrow">Подключение</p><h2>Настройки API</h2></div>
+        <button class="icon-button" type="button" data-close aria-label="Закрыть">×</button>
+      </div>
       <label>Адрес API<input name="baseUrl" type="url" placeholder="Оставьте пустым для текущего сайта"></label>
       <label>Токен доступа<input name="token" type="password" autocomplete="off" placeholder="Если ваш сервер использует JWT"></label>
       <p class="muted small-copy">Обычно токен сохраняется автоматически после входа. Здесь можно указать адрес другого API или вручную заменить токен.</p>
-      <div class="button-row"><button type="button" class="button button-quiet" data-close>Отмена</button><button class="button button-primary" type="submit">Сохранить</button></div>
+      <div class="button-row">
+        <button type="button" class="button button-quiet" data-close>Отмена</button>
+        <button class="button button-primary" type="submit">Сохранить</button>
+      </div>
     </form>
   </dialog>
 </body>

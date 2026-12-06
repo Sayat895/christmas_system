@@ -1,19 +1,19 @@
-using Santa.Api.Contracts;
-using Santa.Api.Domain;
-
 namespace Santa.Api.Services;
 
 public sealed class AppNotificationService(
-    SantaDbContext santaDbContext,
+    SantaDbContext dbContext,
     ICurrentUserService currentUserService)
 {
+    private const int NotificationFeedLimit = 100;
+
     public async Task<IReadOnlyList<AppNotificationResponse>> List(CancellationToken cancellationToken)
     {
         var userId = currentUserService.UserId;
-        return await santaDbContext.AppNotifications
+        return await dbContext.AppNotifications
+            .AsNoTracking()
             .Where(notification => notification.UserId == userId)
             .OrderByDescending(notification => notification.CreatedAtUtc)
-            .Take(100)
+            .Take(NotificationFeedLimit)
             .Select(notification => new AppNotificationResponse(
                 notification.Id,
                 notification.GroupName,
@@ -28,31 +28,30 @@ public sealed class AppNotificationService(
     public Task<int> UnreadCount(CancellationToken cancellationToken)
     {
         var userId = currentUserService.UserId;
-        return santaDbContext.AppNotifications.CountAsync(
+        return dbContext.AppNotifications.CountAsync(
             notification => notification.UserId == userId && notification.ReadAtUtc == null,
             cancellationToken);
     }
 
     public async Task MarkRead(Guid notificationId, CancellationToken cancellationToken)
     {
-        var notification = await santaDbContext.AppNotifications.SingleOrDefaultAsync(
+        var notification = await dbContext.AppNotifications.SingleOrDefaultAsync(
             item => item.Id == notificationId && item.UserId == currentUserService.UserId,
             cancellationToken)
             ?? throw new KeyNotFoundException("Уведомление не найдено.");
 
         notification.ReadAtUtc ??= DateTime.UtcNow;
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task AddForGroupMembers(
+    public Task AddForGroupMembers(
         SantaGroup group,
         string type,
         string title,
         string message,
         string deduplicationKey,
-        CancellationToken cancellationToken)
-    {
-        await AddForUsers(
+        CancellationToken cancellationToken) =>
+        AddForUsers(
             group.Members.Select(member => member.UserId),
             group.Name,
             type,
@@ -60,7 +59,6 @@ public sealed class AppNotificationService(
             message,
             deduplicationKey,
             cancellationToken);
-    }
 
     public async Task AddForUsers(
         IEnumerable<Guid> userIds,
@@ -77,23 +75,24 @@ public sealed class AppNotificationService(
             return;
         }
 
-        var accounts = await santaDbContext.UserAccounts
+        var accountsById = await dbContext.UserAccounts
             .AsNoTracking()
             .Where(account => recipientIds.Contains(account.Id))
             .Select(account => new { account.Id, account.Email })
             .ToDictionaryAsync(account => account.Id, cancellationToken);
 
-        var keys = recipientIds.Select(userId => $"{deduplicationKey}:{userId}").ToArray();
-        var existingKeyList = await santaDbContext.AppNotifications
-            .Where(notification => keys.Contains(notification.DeduplicationKey))
-            .Select(notification => notification.DeduplicationKey)
-            .ToListAsync(cancellationToken);
-        var existingKeys = existingKeyList.ToHashSet(StringComparer.Ordinal);
+        var candidateKeys = recipientIds.Select(userId => $"{deduplicationKey}:{userId}").ToArray();
+        var existingKeys = (await dbContext.AppNotifications
+                .AsNoTracking()
+                .Where(notification => candidateKeys.Contains(notification.DeduplicationKey))
+                .Select(notification => notification.DeduplicationKey)
+                .ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.Ordinal);
 
         foreach (var userId in recipientIds)
         {
-            var userKey = $"{deduplicationKey}:{userId}";
-            if (!accounts.TryGetValue(userId, out var account) || existingKeys.Contains(userKey))
+            var userDeduplicationKey = $"{deduplicationKey}:{userId}";
+            if (!accountsById.TryGetValue(userId, out var account) || existingKeys.Contains(userDeduplicationKey))
             {
                 continue;
             }
@@ -105,10 +104,10 @@ public sealed class AppNotificationService(
                 Type = type,
                 Title = title,
                 Message = message,
-                DeduplicationKey = userKey
+                DeduplicationKey = userDeduplicationKey
             };
-            santaDbContext.AppNotifications.Add(notification);
-            santaDbContext.EmailOutboxMessages.Add(new EmailOutboxMessage
+            dbContext.AppNotifications.Add(notification);
+            dbContext.EmailOutboxMessages.Add(new EmailOutboxMessage
             {
                 NotificationId = notification.Id,
                 RecipientUserId = userId,

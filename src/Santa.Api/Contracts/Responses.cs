@@ -31,6 +31,8 @@ public sealed record GroupDetailsResponse(
     string InviteCode,
     bool PairsRevealed,
     bool IsOrganizer,
+    bool GiftPurchased,
+    bool GiftReceived,
     IReadOnlyList<GroupMemberResponse> Members,
     IReadOnlyList<DrawExclusionResponse> Exclusions);
 
@@ -48,9 +50,6 @@ public sealed record GiftProgressResponse(int Total, int Purchased, int Received
 
 public sealed record RevealedPairResponse(string Giver, string Recipient);
 
-public sealed record ChatPartnerResponse(Guid MemberId, string Role);
-
-public sealed record ChatMessageResponse(Guid Id, bool IsMine, string Text, DateTime SentAtUtc);
 public sealed record AppNotificationResponse(
     Guid Id,
     string GroupName,

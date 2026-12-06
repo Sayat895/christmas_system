@@ -1,11 +1,9 @@
 using System.Security.Cryptography;
-using Santa.Api.Contracts;
-using Santa.Api.Domain;
 
 namespace Santa.Api.Services;
 
 public sealed class SantaGroupService(
-    SantaDbContext santaDbContext,
+    SantaDbContext dbContext,
     ICurrentUserService currentUserService,
     SecretSantaDrawService drawService,
     INotificationClient notificationClient,
@@ -13,10 +11,12 @@ public sealed class SantaGroupService(
 {
     public async Task<GroupAccessResponse> Create(CreateGroupRequest request, CancellationToken cancellationToken)
     {
-        ValidateGroupDetails(request.Name, request.Budget, request.DrawDate, request.GiftExchangeDate);
-        ValidateDisplayName(request.DisplayName);
+        var todayUtc = DateTime.UtcNow.Date;
+        ValidateGroupScheduleAndBudget(request.Name, request.Budget, request.DrawDate, request.GiftExchangeDate, todayUtc);
 
         var organizerId = currentUserService.UserId;
+        var (displayName, avatarUrl) = await ResolveParticipantIdentity(organizerId, request.DisplayName, cancellationToken);
+
         var group = new SantaGroup
         {
             Name = request.Name.Trim(),
@@ -29,20 +29,21 @@ public sealed class SantaGroupService(
         group.Members.Add(new GroupMember
         {
             UserId = organizerId,
-            DisplayName = request.DisplayName.Trim()
+            DisplayName = displayName,
+            AvatarUrl = avatarUrl
         });
 
-        santaDbContext.SantaGroups.Add(group);
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        dbContext.SantaGroups.Add(group);
+        await dbContext.SaveChangesAsync(cancellationToken);
         return ToGroupAccessResponse(group);
     }
 
     public async Task<IReadOnlyList<GroupSummaryResponse>> List(CancellationToken cancellationToken)
     {
         var currentUserId = currentUserService.UserId;
-        var today = DateTime.UtcNow.Date;
+        var todayUtc = DateTime.UtcNow.Date;
 
-        return await santaDbContext.SantaGroups
+        return await dbContext.SantaGroups
             .Where(group => group.Members.Any(member => member.UserId == currentUserId))
             .Select(group => new GroupSummaryResponse(
                 group.Id,
@@ -52,39 +53,46 @@ public sealed class SantaGroupService(
                 group.GiftExchangeDate,
                 group.InviteCode,
                 group.OrganizerId == currentUserId,
-                group.DrawnAt == null ? "waiting" : group.GiftExchangeDate.Date < today ? "completed" : "drawn"))
+                group.DrawnAt == null
+                    ? "waiting"
+                    : group.GiftExchangeDate.Date < todayUtc
+                        ? "completed"
+                        : "drawn"))
             .ToListAsync(cancellationToken);
     }
 
     public async Task<GroupAccessResponse> Join(JoinGroupRequest request, CancellationToken cancellationToken)
     {
-        ValidateDisplayName(request.DisplayName);
-        var currentUserId = currentUserService.UserId;
-        var inviteCode = request.InviteCode?.Trim().ToUpperInvariant();
+        var inviteCode = ParseInviteCode(request.InviteCode);
         if (string.IsNullOrEmpty(inviteCode))
         {
             throw new KeyNotFoundException("Пригласительная ссылка недействительна.");
         }
 
-        var group = await santaDbContext.SantaGroups
+        var currentUserId = currentUserService.UserId;
+        var (displayName, avatarUrl) = await ResolveParticipantIdentity(currentUserId, request.DisplayName, cancellationToken);
+
+        var group = await dbContext.SantaGroups
             .Include(santaGroup => santaGroup.Members)
             .SingleOrDefaultAsync(santaGroup => santaGroup.InviteCode == inviteCode, cancellationToken)
             ?? throw new KeyNotFoundException("Пригласительная ссылка недействительна.");
 
-        if (group.DrawnAt is not null && group.Members.All(member => member.UserId != currentUserId))
+        var isAlreadyMember = group.Members.Any(member => member.UserId == currentUserId);
+        if (group.DrawnAt is not null && !isAlreadyMember)
         {
             throw new InvalidOperationException("В группу нельзя вступить после жеребьёвки.");
         }
 
-        if (group.Members.All(member => member.UserId != currentUserId))
+        if (!isAlreadyMember)
         {
-            santaDbContext.GroupMembers.Add(new GroupMember
+            dbContext.GroupMembers.Add(new GroupMember
             {
                 GroupId = group.Id,
                 UserId = currentUserId,
-                DisplayName = request.DisplayName.Trim()
+                DisplayName = displayName,
+                AvatarUrl = avatarUrl
             });
-            await santaDbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
 
         return ToGroupAccessResponse(group);
@@ -93,7 +101,7 @@ public sealed class SantaGroupService(
     public async Task<GroupDetailsResponse> Details(Guid groupId, CancellationToken cancellationToken)
     {
         var currentUserId = currentUserService.UserId;
-        var group = await santaDbContext.SantaGroups
+        var group = await dbContext.SantaGroups
             .AsSplitQuery()
             .Include(santaGroup => santaGroup.Members)
             .Include(santaGroup => santaGroup.Exclusions)
@@ -103,7 +111,10 @@ public sealed class SantaGroupService(
                 cancellationToken)
             ?? throw new KeyNotFoundException("Группа не найдена.");
 
+        var currentMember = group.Members.Single(member => member.UserId == currentUserId);
         var isOrganizer = group.OrganizerId == currentUserId;
+        var memberNamesById = group.Members.ToDictionary(member => member.Id, member => member.DisplayName);
+
         var members = group.Members
             .Select(member => new GroupMemberResponse(
                 member.Id,
@@ -111,11 +122,15 @@ public sealed class SantaGroupService(
                 member.AvatarUrl,
                 member.UserId == group.OrganizerId))
             .ToArray();
+
         var exclusions = isOrganizer
-            ? group.Exclusions.Select(exclusion => new DrawExclusionResponse(
-                exclusion.Id,
-                group.Members.Single(member => member.Id == exclusion.GiverId).DisplayName,
-                group.Members.Single(member => member.Id == exclusion.RecipientId).DisplayName)).ToArray()
+            ? group.Exclusions
+                .Where(exclusion => memberNamesById.ContainsKey(exclusion.GiverId) && memberNamesById.ContainsKey(exclusion.RecipientId))
+                .Select(exclusion => new DrawExclusionResponse(
+                    exclusion.Id,
+                    memberNamesById[exclusion.GiverId],
+                    memberNamesById[exclusion.RecipientId]))
+                .ToArray()
             : [];
 
         return new GroupDetailsResponse(
@@ -127,36 +142,42 @@ public sealed class SantaGroupService(
             group.InviteCode,
             group.PairsRevealed,
             isOrganizer,
+            currentMember.GiftPurchased,
+            currentMember.GiftReceived,
             members,
             exclusions);
     }
 
     public async Task Update(Guid groupId, UpdateGroupRequest request, CancellationToken cancellationToken)
     {
-        ValidateGroupDetails(request.Name, request.Budget, request.DrawDate, request.GiftExchangeDate);
         var group = await GetGroupForOrganizer(groupId, cancellationToken);
-        EnsureGroupCanBeChanged(group);
+        EnsureGroupNotDrawn(group);
+
+        var minimumDrawDate = group.DrawDate.Date < DateTime.UtcNow.Date
+            ? group.DrawDate.Date
+            : DateTime.UtcNow.Date;
+        ValidateGroupScheduleAndBudget(request.Name, request.Budget, request.DrawDate, request.GiftExchangeDate, minimumDrawDate);
 
         group.Name = request.Name.Trim();
         group.Budget = request.Budget;
         group.DrawDate = request.DrawDate;
         group.GiftExchangeDate = request.GiftExchangeDate;
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task Delete(Guid groupId, CancellationToken cancellationToken)
     {
         var group = await GetGroupForOrganizer(groupId, cancellationToken);
-        EnsureGroupCanBeChanged(group);
+        EnsureGroupNotDrawn(group);
 
-        santaDbContext.SantaGroups.Remove(group);
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        dbContext.SantaGroups.Remove(group);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task Leave(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
-        var group = await santaDbContext.SantaGroups
+        var group = await dbContext.SantaGroups
             .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
             ?? throw new KeyNotFoundException("Группа не найдена.");
 
@@ -165,87 +186,48 @@ public sealed class SantaGroupService(
             throw new InvalidOperationException("Организатор может закрыть группу, но не выйти из неё.");
         }
 
-        EnsureGroupCanBeChanged(group);
+        EnsureGroupNotDrawn(group);
 
-        var memberExclusions = await santaDbContext.DrawExclusions
+        var memberExclusions = await dbContext.DrawExclusions
             .Where(exclusion => exclusion.GroupId == groupId
                 && (exclusion.GiverId == member.Id || exclusion.RecipientId == member.Id))
             .ToListAsync(cancellationToken);
-        santaDbContext.DrawExclusions.RemoveRange(memberExclusions);
-        santaDbContext.GroupMembers.Remove(member);
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+
+        dbContext.DrawExclusions.RemoveRange(memberExclusions);
+        dbContext.GroupMembers.Remove(member);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task Draw(Guid groupId, CancellationToken cancellationToken)
     {
-        var group = await santaDbContext.SantaGroups
-            .AsSplitQuery()
-            .Include(santaGroup => santaGroup.Members)
-            .Include(santaGroup => santaGroup.Exclusions)
-            .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
-            ?? throw new KeyNotFoundException("Группа не найдена.");
+        var group = await LoadGroupWithDrawGraph(groupId, cancellationToken);
         EnsureOrganizer(group);
-        await using var transaction = await santaDbContext.Database.BeginTransactionAsync(cancellationToken);
-        await santaDbContext.Entry(group).ReloadAsync(cancellationToken);
-        if (group.DrawnAt is not null)
+
+        var wasDrawn = await ExecuteDrawTransaction(group, throwIfAlreadyDrawn: true, cancellationToken);
+        if (wasDrawn)
         {
-            throw new InvalidOperationException("Жеребьёвка уже проведена.");
+            await notificationClient.NotifyDrawCompleted(group.Id, cancellationToken);
+        }
+    }
+
+    public async Task<bool> TryDrawScheduledGroup(SantaGroup group, CancellationToken cancellationToken)
+    {
+        var wasDrawn = await ExecuteDrawTransaction(group, throwIfAlreadyDrawn: false, cancellationToken);
+        if (wasDrawn)
+        {
+            await notificationClient.NotifyDrawCompleted(group.Id, cancellationToken);
         }
 
-        var drawAssignments = drawService.Draw(
-            group.Members.Select(member => member.Id).ToArray(),
-            group.Exclusions.Select(exclusion => (exclusion.GiverId, exclusion.RecipientId)));
-
-        try
-        {
-            foreach (var (giverId, recipientId) in drawAssignments)
-            {
-                santaDbContext.DrawAssignments.Add(new DrawAssignment
-                {
-                    GroupId = group.Id,
-                    GiverId = giverId,
-                    RecipientId = recipientId
-                });
-            }
-
-            group.DrawnAt = DateTime.UtcNow;
-            await appNotificationService.AddForGroupMembers(
-                group,
-                "draw-completed",
-                "Жеребьёвка проведена",
-                $"Жеребьёвка в группе «{group.Name}» завершена. Откройте группу, чтобы узнать своего получателя.",
-                $"draw-completed:{group.Id}",
-                cancellationToken);
-            await santaDbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateException exception)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            santaDbContext.ChangeTracker.Clear();
-            var drawAlreadyCompleted = await santaDbContext.SantaGroups
-                .AsNoTracking()
-                .AnyAsync(santaGroup => santaGroup.Id == groupId && santaGroup.DrawnAt != null, cancellationToken);
-
-            if (drawAlreadyCompleted)
-            {
-                throw new InvalidOperationException("Жеребьёвка уже проведена.", exception);
-            }
-
-            throw;
-        }
-
-        // The draw is committed before notifying the separate bot service.
-        await notificationClient.NotifyDrawCompleted(group.Id, cancellationToken);
+        return wasDrawn;
     }
 
     public async Task<RecipientResponse> Recipient(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
-        var recipient = await santaDbContext.DrawAssignments
+        var recipient = await dbContext.DrawAssignments
             .Where(assignment => assignment.GroupId == groupId && assignment.GiverId == member.Id)
             .Join(
-                santaDbContext.GroupMembers,
+                dbContext.GroupMembers,
                 assignment => assignment.RecipientId,
                 groupMember => groupMember.Id,
                 (_, groupMember) => groupMember)
@@ -260,91 +242,6 @@ public sealed class SantaGroupService(
             recipient.Wishlist.Select(ToWishlistItemResponse).ToArray());
     }
 
-    public async Task<IReadOnlyList<ChatPartnerResponse>> ChatPartners(
-        Guid groupId,
-        CancellationToken cancellationToken)
-    {
-        var member = await GetCurrentMember(groupId, cancellationToken);
-        await EnsureDrawCompleted(groupId, cancellationToken);
-
-        var assignments = await santaDbContext.DrawAssignments
-            .Where(assignment => assignment.GroupId == groupId
-                && (assignment.GiverId == member.Id || assignment.RecipientId == member.Id))
-            .ToListAsync(cancellationToken);
-
-        var partners = new Dictionary<Guid, string>();
-        foreach (var assignment in assignments)
-        {
-            if (assignment.GiverId == member.Id)
-            {
-                partners.TryAdd(assignment.RecipientId, "Получатель");
-            }
-            else
-            {
-                partners.TryAdd(assignment.GiverId, "Мой Тайный Санта");
-            }
-        }
-
-        return partners
-            .Select(partner => new ChatPartnerResponse(partner.Key, partner.Value))
-            .ToArray();
-    }
-
-    public async Task<IReadOnlyList<ChatMessageResponse>> GetChatMessages(
-        Guid groupId,
-        Guid partnerMemberId,
-        CancellationToken cancellationToken)
-    {
-        var member = await GetCurrentMember(groupId, cancellationToken);
-        await EnsureChatPair(groupId, member.Id, partnerMemberId, cancellationToken);
-
-        var (memberId1, memberId2) = CanonicalPair(member.Id, partnerMemberId);
-        var messages = await santaDbContext.ChatMessages
-            .Where(message => message.GroupId == groupId
-                && message.MemberId1 == memberId1
-                && message.MemberId2 == memberId2)
-            .OrderBy(message => message.SentAtUtc)
-            .ToListAsync(cancellationToken);
-
-        return messages
-            .Select(message => new ChatMessageResponse(
-                message.Id,
-                message.SenderMemberId == member.Id,
-                message.Text,
-                message.SentAtUtc))
-            .ToArray();
-    }
-
-    public async Task SendChatMessage(
-        Guid groupId,
-        Guid partnerMemberId,
-        SendChatMessageRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (request is null
-            || string.IsNullOrWhiteSpace(request.Text)
-            || request.Text.Trim().Length > 2000)
-        {
-            throw new ArgumentException("Сообщение должно содержать от 1 до 2000 символов.");
-        }
-
-        var member = await GetCurrentMember(groupId, cancellationToken);
-        var partner = await EnsureChatPair(groupId, member.Id, partnerMemberId, cancellationToken);
-        var (memberId1, memberId2) = CanonicalPair(member.Id, partnerMemberId);
-
-        santaDbContext.ChatMessages.Add(new ChatMessage
-        {
-            GroupId = groupId,
-            MemberId1 = memberId1,
-            MemberId2 = memberId2,
-            SenderMemberId = member.Id,
-            Text = request.Text.Trim(),
-            SentAtUtc = DateTime.UtcNow
-        });
-        await santaDbContext.SaveChangesAsync(cancellationToken);
-        await notificationClient.NotifyChatMessage(groupId, partner.UserId, cancellationToken);
-    }
-
     public async Task<WishlistResponse> GetWishlist(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken, includeWishlist: true);
@@ -356,44 +253,41 @@ public sealed class SantaGroupService(
         ValidateWishlist(request);
         var member = await GetCurrentMember(groupId, cancellationToken, includeWishlist: true);
 
-        santaDbContext.WishlistItems.RemoveRange(member.Wishlist);
+        dbContext.WishlistItems.RemoveRange(member.Wishlist);
         member.DoNotGift = request.DoNotGift.Trim();
-        var wishlistItems = request.Items.Select(wishlistItem => new WishlistItem
+
+        var items = request.Items.Select(item => new WishlistItem
         {
             GroupMemberId = member.Id,
-            Name = wishlistItem.Name.Trim(),
-            Url = NormalizeOptionalText(wishlistItem.Url),
-            Comment = NormalizeOptionalText(wishlistItem.Comment),
-            Sizes = NormalizeOptionalText(wishlistItem.Sizes)
-        }).ToList();
+            Name = item.Name.Trim(),
+            Url = NormalizeOptionalText(item.Url),
+            Comment = NormalizeOptionalText(item.Comment),
+            Sizes = NormalizeOptionalText(item.Sizes)
+        });
 
-        santaDbContext.WishlistItems.AddRange(wishlistItems);
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        dbContext.WishlistItems.AddRange(items);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task SetGiftPurchased(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
-        await EnsureDrawCompleted(groupId, cancellationToken);
+        await EnsureGroupDrawn(groupId, cancellationToken);
         member.GiftPurchased = true;
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task SetGiftReceived(Guid groupId, CancellationToken cancellationToken)
     {
         var member = await GetCurrentMember(groupId, cancellationToken);
-        await EnsureDrawCompleted(groupId, cancellationToken);
+        await EnsureGroupDrawn(groupId, cancellationToken);
         member.GiftReceived = true;
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<GiftProgressResponse> Progress(Guid groupId, CancellationToken cancellationToken)
     {
-        var group = await santaDbContext.SantaGroups
-            .Include(santaGroup => santaGroup.Members)
-            .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
-            ?? throw new KeyNotFoundException("Группа не найдена.");
-        EnsureOrganizer(group);
+        var group = await GetGroupForOrganizer(groupId, cancellationToken, includeMembers: true);
 
         return new GiftProgressResponse(
             group.Members.Count,
@@ -404,65 +298,36 @@ public sealed class SantaGroupService(
     public async Task<IReadOnlyList<RevealedPairResponse>> Reveal(Guid groupId, CancellationToken cancellationToken)
     {
         await GetCurrentMember(groupId, cancellationToken);
-        var group = await santaDbContext.SantaGroups
+        var group = await dbContext.SantaGroups
             .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
             ?? throw new KeyNotFoundException("Группа не найдена.");
-        if (!group.PairsRevealed && DateTime.UtcNow.Date < group.GiftExchangeDate.Date)
+
+        if (group.DrawnAt is null)
         {
-            throw new InvalidOperationException("Пары откроются в день вручения.");
+            throw new InvalidOperationException("Жеребьёвка ещё не проведена.");
         }
 
-        return await santaDbContext.DrawAssignments
+        if (!group.PairsRevealed)
+        {
+            var message = DateTime.UtcNow.Date < group.GiftExchangeDate.Date
+                ? "Пары откроются в день вручения."
+                : "Организатор ещё не открыл список пар.";
+            throw new InvalidOperationException(message);
+        }
+
+        return await dbContext.DrawAssignments
             .Where(assignment => assignment.GroupId == groupId)
-            .Join(santaDbContext.GroupMembers,
+            .Join(
+                dbContext.GroupMembers,
                 assignment => assignment.GiverId,
                 member => member.Id,
                 (assignment, giver) => new { assignment.RecipientId, Giver = giver.DisplayName })
-            .Join(santaDbContext.GroupMembers,
+            .Join(
+                dbContext.GroupMembers,
                 pair => pair.RecipientId,
                 member => member.Id,
                 (pair, recipient) => new RevealedPairResponse(pair.Giver, recipient.DisplayName))
             .ToListAsync(cancellationToken);
-    }
-
-    public async Task AddExclusion(Guid groupId, ExclusionRequest request, CancellationToken cancellationToken)
-    {
-        var group = await GetGroupForOrganizer(groupId, cancellationToken, includeMembers: true);
-        EnsureGroupCanBeChanged(group);
-        EnsureExclusionParticipants(group, request);
-
-        var alreadyExcluded = await santaDbContext.DrawExclusions.AnyAsync(
-            exclusion => exclusion.GroupId == groupId
-                && exclusion.GiverId == request.GiverId
-                && exclusion.RecipientId == request.RecipientId,
-            cancellationToken);
-        if (alreadyExcluded)
-        {
-            throw new InvalidOperationException("Это исключение уже добавлено.");
-        }
-
-        santaDbContext.DrawExclusions.Add(new DrawExclusion
-        {
-            GroupId = groupId,
-            GiverId = request.GiverId,
-            RecipientId = request.RecipientId
-        });
-        await santaDbContext.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task RemoveExclusion(Guid groupId, Guid exclusionId, CancellationToken cancellationToken)
-    {
-        var group = await GetGroupForOrganizer(groupId, cancellationToken);
-        EnsureGroupCanBeChanged(group);
-
-        var exclusion = await santaDbContext.DrawExclusions
-            .SingleOrDefaultAsync(
-                drawExclusion => drawExclusion.Id == exclusionId && drawExclusion.GroupId == groupId,
-                cancellationToken)
-            ?? throw new KeyNotFoundException("Исключение не найдено.");
-
-        santaDbContext.DrawExclusions.Remove(exclusion);
-        await santaDbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task SetRevealed(Guid groupId, bool revealed, CancellationToken cancellationToken)
@@ -479,21 +344,185 @@ public sealed class SantaGroupService(
         }
 
         group.PairsRevealed = revealed;
-        await santaDbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
+
+    public async Task AddExclusion(Guid groupId, ExclusionRequest request, CancellationToken cancellationToken)
+    {
+        var group = await GetGroupForOrganizer(groupId, cancellationToken, includeMembers: true);
+        EnsureGroupNotDrawn(group);
+        EnsureValidExclusionPair(group, request);
+
+        var alreadyExists = await dbContext.DrawExclusions.AnyAsync(
+            exclusion => exclusion.GroupId == groupId
+                && exclusion.GiverId == request.GiverId
+                && exclusion.RecipientId == request.RecipientId,
+            cancellationToken);
+        if (alreadyExists)
+        {
+            throw new InvalidOperationException("Это исключение уже добавлено.");
+        }
+
+        dbContext.DrawExclusions.Add(new DrawExclusion
+        {
+            GroupId = groupId,
+            GiverId = request.GiverId,
+            RecipientId = request.RecipientId
+        });
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task RemoveExclusion(Guid groupId, Guid exclusionId, CancellationToken cancellationToken)
+    {
+        var group = await GetGroupForOrganizer(groupId, cancellationToken);
+        EnsureGroupNotDrawn(group);
+
+        var exclusion = await dbContext.DrawExclusions
+            .SingleOrDefaultAsync(
+                drawExclusion => drawExclusion.Id == exclusionId && drawExclusion.GroupId == groupId,
+                cancellationToken)
+            ?? throw new KeyNotFoundException("Исключение не найдено.");
+
+        dbContext.DrawExclusions.Remove(exclusion);
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    // Общая транзакция защищает от гонки между ручным запуском организатора и фоновым планировщиком.
+    private async Task<bool> ExecuteDrawTransaction(
+        SantaGroup group,
+        bool throwIfAlreadyDrawn,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        await dbContext.Entry(group).ReloadAsync(cancellationToken);
+        if (group.DrawnAt is not null)
+        {
+            if (throwIfAlreadyDrawn)
+            {
+                throw new InvalidOperationException("Жеребьёвка уже проведена.");
+            }
+
+            return false;
+        }
+
+        var assignments = drawService.Draw(
+            group.Members.Select(member => member.Id).ToArray(),
+            group.Exclusions.Select(exclusion => (exclusion.GiverId, exclusion.RecipientId)));
+
+        try
+        {
+            foreach (var (giverId, recipientId) in assignments)
+            {
+                dbContext.DrawAssignments.Add(new DrawAssignment
+                {
+                    GroupId = group.Id,
+                    GiverId = giverId,
+                    RecipientId = recipientId
+                });
+            }
+
+            group.DrawnAt = DateTime.UtcNow;
+            await appNotificationService.AddForGroupMembers(
+                group,
+                "draw-completed",
+                "Жеребьёвка проведена",
+                $"Жеребьёвка в группе «{group.Name}» завершена. Откройте группу, чтобы узнать своего получателя.",
+                $"draw-completed:{group.Id}",
+                cancellationToken);
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException exception)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            dbContext.ChangeTracker.Clear();
+
+            var drawnByConcurrentWorker = await dbContext.SantaGroups
+                .AsNoTracking()
+                .AnyAsync(santaGroup => santaGroup.Id == group.Id && santaGroup.DrawnAt != null, cancellationToken);
+            if (drawnByConcurrentWorker)
+            {
+                if (throwIfAlreadyDrawn)
+                {
+                    throw new InvalidOperationException("Жеребьёвка уже проведена.", exception);
+                }
+
+                return false;
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<(string DisplayName, string? AvatarUrl)> ResolveParticipantIdentity(
+        Guid userId,
+        string? requestedDisplayName,
+        CancellationToken cancellationToken)
+    {
+        var account = await dbContext.UserAccounts
+            .AsNoTracking()
+            .Where(user => user.Id == userId)
+            .Select(user => new { user.DisplayName, user.AvatarUrl })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        var candidateName = string.IsNullOrWhiteSpace(requestedDisplayName)
+            ? account?.DisplayName
+            : requestedDisplayName;
+
+        if (string.IsNullOrWhiteSpace(candidateName) || candidateName.Trim().Length is < 2 or > 80)
+        {
+            throw new ArgumentException("Укажите имя длиной от 2 до 80 символов.");
+        }
+
+        return (candidateName.Trim(), account?.AvatarUrl);
+    }
+
+    public static string ParseInviteCode(string? rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return "";
+        }
+
+        var trimmed = rawInput.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            var query = uri.Query.TrimStart('?');
+            foreach (var segment in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = segment.Split('=', 2);
+                if (parts.Length == 2 && string.Equals(parts[0], "invite", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Uri.UnescapeDataString(parts[1]).Trim().ToUpperInvariant();
+                }
+            }
+        }
+
+        return trimmed.ToUpperInvariant();
+    }
+
+    private async Task<SantaGroup> LoadGroupWithDrawGraph(Guid groupId, CancellationToken cancellationToken) =>
+        await dbContext.SantaGroups
+            .AsSplitQuery()
+            .Include(santaGroup => santaGroup.Members)
+            .Include(santaGroup => santaGroup.Exclusions)
+            .SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
+        ?? throw new KeyNotFoundException("Группа не найдена.");
 
     private async Task<SantaGroup> GetGroupForOrganizer(
         Guid groupId,
         CancellationToken cancellationToken,
         bool includeMembers = false)
     {
-        IQueryable<SantaGroup> groupQuery = santaDbContext.SantaGroups;
+        IQueryable<SantaGroup> query = dbContext.SantaGroups;
         if (includeMembers)
         {
-            groupQuery = groupQuery.Include(santaGroup => santaGroup.Members);
+            query = query.Include(santaGroup => santaGroup.Members);
         }
 
-        var group = await groupQuery.SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
+        var group = await query.SingleOrDefaultAsync(santaGroup => santaGroup.Id == groupId, cancellationToken)
             ?? throw new KeyNotFoundException("Группа не найдена.");
 
         EnsureOrganizer(group);
@@ -506,15 +535,15 @@ public sealed class SantaGroupService(
         bool includeWishlist = false)
     {
         var userId = currentUserService.UserId;
-        IQueryable<GroupMember> members = santaDbContext.GroupMembers;
+        IQueryable<GroupMember> query = dbContext.GroupMembers;
         if (includeWishlist)
         {
-            members = members.Include(groupMember => groupMember.Wishlist);
+            query = query.Include(groupMember => groupMember.Wishlist);
         }
 
-        return await members.SingleOrDefaultAsync(
-            groupMember => groupMember.GroupId == groupId && groupMember.UserId == userId,
-            cancellationToken)
+        return await query.SingleOrDefaultAsync(
+                groupMember => groupMember.GroupId == groupId && groupMember.UserId == userId,
+                cancellationToken)
             ?? throw new ForbiddenAccessException("Вы не состоите в этой группе.");
     }
 
@@ -526,7 +555,7 @@ public sealed class SantaGroupService(
         }
     }
 
-    private static void EnsureGroupCanBeChanged(SantaGroup group)
+    private static void EnsureGroupNotDrawn(SantaGroup group)
     {
         if (group.DrawnAt is not null)
         {
@@ -534,47 +563,17 @@ public sealed class SantaGroupService(
         }
     }
 
-    private async Task EnsureDrawCompleted(Guid groupId, CancellationToken cancellationToken)
+    private async Task EnsureGroupDrawn(Guid groupId, CancellationToken cancellationToken)
     {
-        var drawCompleted = await santaDbContext.SantaGroups
+        var isDrawn = await dbContext.SantaGroups
             .AnyAsync(group => group.Id == groupId && group.DrawnAt != null, cancellationToken);
-        if (!drawCompleted)
+        if (!isDrawn)
         {
             throw new InvalidOperationException("Статус подарка можно отметить после жеребьёвки.");
         }
     }
 
-    private async Task<GroupMember> EnsureChatPair(
-        Guid groupId,
-        Guid memberId,
-        Guid partnerMemberId,
-        CancellationToken cancellationToken)
-    {
-        await EnsureDrawCompleted(groupId, cancellationToken);
-        var isAssignedPair = await santaDbContext.DrawAssignments.AnyAsync(
-            assignment => assignment.GroupId == groupId
-                && ((assignment.GiverId == memberId && assignment.RecipientId == partnerMemberId)
-                    || (assignment.GiverId == partnerMemberId && assignment.RecipientId == memberId)),
-            cancellationToken);
-        if (!isAssignedPair)
-        {
-            throw new ForbiddenAccessException("Чат доступен только для пары жеребьёвки.");
-        }
-
-        return await santaDbContext.GroupMembers.SingleAsync(
-            participant => participant.GroupId == groupId && participant.Id == partnerMemberId,
-            cancellationToken);
-    }
-
-    private static (Guid MemberId1, Guid MemberId2) CanonicalPair(Guid firstMemberId, Guid secondMemberId)
-    {
-        var comparison = firstMemberId.CompareTo(secondMemberId);
-        return comparison <= 0
-            ? (firstMemberId, secondMemberId)
-            : (secondMemberId, firstMemberId);
-    }
-
-    private static void EnsureExclusionParticipants(SantaGroup group, ExclusionRequest request)
+    private static void EnsureValidExclusionPair(SantaGroup group, ExclusionRequest request)
     {
         var memberIds = group.Members.Select(member => member.Id).ToHashSet();
         if (request.GiverId == request.RecipientId
@@ -585,23 +584,31 @@ public sealed class SantaGroupService(
         }
     }
 
-    private static void ValidateGroupDetails(string name, decimal budget, DateTime drawDate, DateTime giftExchangeDate)
+    private static void ValidateGroupScheduleAndBudget(
+        string name,
+        decimal budget,
+        DateTime drawDate,
+        DateTime giftExchangeDate,
+        DateTime minimumDrawDate)
     {
-        if (string.IsNullOrWhiteSpace(name)
-            || name.Trim().Length > 100
-            || budget is < 0 or > 99_999_999.99m
-            || drawDate.Date < DateTime.UtcNow.Date
-            || giftExchangeDate.Date < drawDate.Date)
+        if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100)
         {
-            throw new ArgumentException("Проверьте название, бюджет и даты группы.");
+            throw new ArgumentException("Укажите название группы длиной до 100 символов.");
         }
-    }
 
-    private static void ValidateDisplayName(string displayName)
-    {
-        if (string.IsNullOrWhiteSpace(displayName) || displayName.Trim().Length > 80)
+        if (budget is < 0 or > 99_999_999.99m)
         {
-            throw new ArgumentException("Укажите имя длиной не более 80 символов.");
+            throw new ArgumentException("Укажите корректный бюджет подарка.");
+        }
+
+        if (drawDate.Date < minimumDrawDate)
+        {
+            throw new ArgumentException("Дата жеребьёвки не может быть в прошлом.");
+        }
+
+        if (giftExchangeDate.Date < drawDate.Date)
+        {
+            throw new ArgumentException("Дата вручения не может быть раньше даты жеребьёвки.");
         }
     }
 
@@ -617,22 +624,24 @@ public sealed class SantaGroupService(
         }
     }
 
-    private static bool IsInvalidWishlistItem(WishlistItemRequest? wishlistItem)
+    private static bool IsInvalidWishlistItem(WishlistItemRequest? item)
     {
-        if (wishlistItem is null
-            || string.IsNullOrWhiteSpace(wishlistItem.Name)
-            || wishlistItem.Name.Trim().Length > 140
-            || wishlistItem.Comment?.Length > 300
-            || wishlistItem.Sizes?.Length > 100)
+        if (item is null
+            || string.IsNullOrWhiteSpace(item.Name)
+            || item.Name.Trim().Length > 140
+            || item.Comment?.Length > 300
+            || item.Sizes?.Length > 100)
         {
             return true;
         }
 
-        return !string.IsNullOrWhiteSpace(wishlistItem.Url)
-            && (!Uri.TryCreate(wishlistItem.Url, UriKind.Absolute, out var wishlistUrl)
-                || (wishlistUrl.Scheme != Uri.UriSchemeHttp && wishlistUrl.Scheme != Uri.UriSchemeHttps)
-                || wishlistItem.Url.Length > 2_048);
+        return !string.IsNullOrWhiteSpace(item.Url) && !IsValidHttpUrl(item.Url);
     }
+
+    private static bool IsValidHttpUrl(string url) =>
+        url.Length <= 2_048
+        && Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps);
 
     private static string? NormalizeOptionalText(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -640,6 +649,6 @@ public sealed class SantaGroupService(
     private static GroupAccessResponse ToGroupAccessResponse(SantaGroup group) =>
         new(group.Id, group.Name, group.InviteCode, group.Budget, group.DrawDate, group.GiftExchangeDate);
 
-    private static WishlistItemResponse ToWishlistItemResponse(WishlistItem wishlistItem) =>
-        new(wishlistItem.Name, wishlistItem.Url, wishlistItem.Comment, wishlistItem.Sizes);
+    private static WishlistItemResponse ToWishlistItemResponse(WishlistItem item) =>
+        new(item.Name, item.Url, item.Comment, item.Sizes);
 }
