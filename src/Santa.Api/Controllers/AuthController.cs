@@ -33,6 +33,19 @@ public sealed class AuthController(
         authService.UpdateProfile(currentUserService.UserId, request, cancellationToken);
 
     [Authorize]
+    [HttpPost("telegram/link-code")]
+    public Task<TelegramLinkCodeResponse> CreateTelegramLinkCode(CancellationToken cancellationToken) =>
+        authService.CreateTelegramLinkCode(currentUserService.UserId, cancellationToken);
+
+    [Authorize]
+    [HttpDelete("telegram")]
+    public async Task<IActionResult> UnlinkTelegram(CancellationToken cancellationToken)
+    {
+        await authService.UnlinkTelegram(currentUserService.UserId, cancellationToken);
+        return NoContent();
+    }
+
+    [Authorize]
     [HttpGet("me/deletion-impact")]
     public Task<AccountDeletionImpactResponse> DeletionImpact(CancellationToken cancellationToken) =>
         accountDeletionService.GetImpact(cancellationToken);

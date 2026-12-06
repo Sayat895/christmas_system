@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.EntityFrameworkCore;
+using Santa.Api.Data;
 using Santa.Api.Services;
 
 namespace Santa.Api.Tests;
@@ -88,7 +91,18 @@ public sealed class PythonNotificationClientTests
         return new PythonNotificationClient(
             httpClient,
             configuration,
-            NullLogger<PythonNotificationClient>.Instance);
+            NullLogger<PythonNotificationClient>.Instance,
+            new TestScopeFactory());
+    }
+
+    private sealed class TestScopeFactory : IServiceScopeFactory
+    {
+        private readonly IServiceProvider _provider = new ServiceCollection()
+            .AddDbContext<SantaDbContext>(options =>
+                options.UseInMemoryDatabase(Guid.NewGuid().ToString()))
+            .BuildServiceProvider();
+
+        public IServiceScope CreateScope() => _provider.CreateScope();
     }
 
     private sealed class StubHttpMessageHandler(

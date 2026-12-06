@@ -410,6 +410,11 @@ function openProfile(profile) {
       <button class="button button-primary" type="submit">Сохранить профиль</button>
     </form>
     <dl class="profile-details"><div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div></dl>
+    <div class="profile-actions">
+      <button class="button button-small" id="telegram-link-open" type="button">${profile.telegramLinked ? 'Обновить привязку Telegram' : 'Привязать Telegram'}</button>
+      ${profile.telegramLinked ? '<button class="button button-quiet button-small" id="telegram-unlink" type="button">Отвязать Telegram</button>' : ''}
+      <p class="muted small-copy" id="telegram-link-status"></p>
+    </div>
     <p class="muted small-copy">Профиль виден только вам. Участники группы видят ваше имя.</p>
     <div class="profile-actions">
       <button class="button button-danger button-small" id="account-delete-open" type="button">Удалить аккаунт</button>
@@ -446,6 +451,33 @@ function openProfile(profile) {
       });
     } catch (error) {
       dialog.querySelector('#profile-error').textContent = error.message;
+    }
+  });
+  dialog.querySelector('#telegram-link-open').addEventListener('click', async event => {
+    const status = dialog.querySelector('#telegram-link-status');
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        const link = await api.telegramLinkCode();
+        const deepLink = link.deepLink
+          ? `<a class="button button-primary" href="${escapeHtml(link.deepLink)}" target="_blank" rel="noopener">Открыть Telegram и привязать</a>`
+          : `<strong>/start ${escapeHtml(link.code)}</strong>`;
+        status.innerHTML = `${deepLink}<br><span class="small-copy">Код действителен до ${escapeHtml(formatDate(link.expiresAtUtc))}. Если Telegram уже открыт, отправьте команду вручную: <strong>/start ${escapeHtml(link.code)}</strong></span>`;
+      });
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+  dialog.querySelector('#telegram-unlink')?.addEventListener('click', async event => {
+    const status = dialog.querySelector('#telegram-link-status');
+    try {
+      await runButtonAction(event.currentTarget, async () => {
+        await api.telegramUnlink();
+        dialog.close();
+        await loadHome();
+        toast('Telegram отвязан.');
+      });
+    } catch (error) {
+      status.textContent = error.message;
     }
   });
   dialog.querySelector('#account-delete-open').addEventListener('click', async event => {

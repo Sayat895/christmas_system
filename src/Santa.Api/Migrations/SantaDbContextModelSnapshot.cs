@@ -339,17 +339,53 @@ namespace Santa.Api.Migrations
                         .HasMaxLength(254)
                         .HasColumnType("varchar(254)");
 
+                    b.Property<bool>("IsTelegramOnly")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(512)
                         .HasColumnType("varchar(512)");
+
+                    b.Property<long?>("TelegramChatId")
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
                         .IsUnique();
 
+                    b.HasIndex("TelegramChatId")
+                        .IsUnique();
+
                     b.ToTable("UserAccounts");
+                });
+
+            modelBuilder.Entity("Santa.Api.Domain.TelegramLinkCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("TelegramLinkCodes");
                 });
 
             modelBuilder.Entity("Santa.Api.Domain.WishlistItem", b =>
@@ -397,6 +433,15 @@ namespace Santa.Api.Migrations
                 });
 
             modelBuilder.Entity("Santa.Api.Domain.AppNotification", b =>
+                {
+                    b.HasOne("Santa.Api.Domain.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Santa.Api.Domain.TelegramLinkCode", b =>
                 {
                     b.HasOne("Santa.Api.Domain.UserAccount", null)
                         .WithMany()

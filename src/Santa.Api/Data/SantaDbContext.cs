@@ -14,6 +14,7 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
     public DbSet<AppNotification> AppNotifications => Set<AppNotification>();
     public DbSet<EmailOutboxMessage> EmailOutboxMessages => Set<EmailOutboxMessage>();
     public DbSet<AnonymousChatMessage> AnonymousChatMessages => Set<AnonymousChatMessage>();
+    public DbSet<TelegramLinkCode> TelegramLinkCodes => Set<TelegramLinkCode>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -58,6 +59,14 @@ public sealed class SantaDbContext(DbContextOptions<SantaDbContext> options) : D
             .HasOne<GroupMember>()
             .WithMany()
             .HasForeignKey(message => message.SenderMemberId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<UserAccount>().HasIndex(user => user.TelegramChatId).IsUnique();
+        modelBuilder.Entity<TelegramLinkCode>().HasIndex(code => code.Code).IsUnique();
+        modelBuilder.Entity<TelegramLinkCode>().Property(code => code.Code).HasMaxLength(20);
+        modelBuilder.Entity<TelegramLinkCode>()
+            .HasOne<UserAccount>()
+            .WithMany()
+            .HasForeignKey(code => code.UserId)
             .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Members).WithOne().HasForeignKey(member => member.GroupId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<SantaGroup>().HasMany(group => group.Exclusions).WithOne().HasForeignKey(exclusion => exclusion.GroupId).OnDelete(DeleteBehavior.Cascade);

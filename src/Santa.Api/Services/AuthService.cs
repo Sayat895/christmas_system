@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
 using Santa.Api.Contracts;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -10,7 +11,8 @@ namespace Santa.Api.Services;
 public sealed class AuthService(
     SantaDbContext dbContext,
     IPasswordHasher<UserAccount> passwordHasher,
-    JwtTokenService tokenService)
+    JwtTokenService tokenService,
+    IConfiguration? configuration = null)
 {
     public async Task<AuthResponse> Register(RegisterRequest request, CancellationToken cancellationToken)
     {
@@ -69,7 +71,12 @@ public sealed class AuthService(
     {
         var user = await dbContext.UserAccounts
             .Where(account => account.Id == userId)
-            .Select(account => new UserProfileResponse(account.Id, account.Email, account.DisplayName, account.AvatarUrl))
+            .Select(account => new UserProfileResponse(
+                account.Id,
+                account.Email,
+                account.DisplayName,
+                account.AvatarUrl,
+                account.TelegramChatId != null))
             .SingleOrDefaultAsync(cancellationToken);
 
         return user ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
@@ -140,7 +147,131 @@ public sealed class AuthService(
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        return new UserProfileResponse(account.Id, account.Email, account.DisplayName, account.AvatarUrl);
+        return new UserProfileResponse(
+            account.Id,
+            account.Email,
+            account.DisplayName,
+            account.AvatarUrl,
+            account.TelegramChatId != null);
+    }
+
+    public async Task<TelegramLinkCodeResponse> CreateTelegramLinkCode(
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var account = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.Id == userId, cancellationToken)
+            ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
+
+        var oldCodes = await dbContext.TelegramLinkCodes
+            .Where(code => code.UserId == userId)
+            .ToListAsync(cancellationToken);
+        dbContext.TelegramLinkCodes.RemoveRange(oldCodes);
+
+        var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
+        var expiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+        dbContext.TelegramLinkCodes.Add(new TelegramLinkCode
+        {
+            Code = code,
+            UserId = account.Id,
+            ExpiresAtUtc = expiresAtUtc
+        });
+        await dbContext.SaveChangesAsync(cancellationToken);
+        var botUsername = NormalizeBotUsername(configuration?["Telegram:Username"]);
+        var deepLink = botUsername is null
+            ? ""
+            : $"https://t.me/{botUsername}?start={Uri.EscapeDataString(code)}";
+        return new TelegramLinkCodeResponse(code, expiresAtUtc, botUsername, deepLink);
+    }
+
+    public async Task<AuthResponse> LinkTelegram(
+        TelegramLinkRequest request,
+        CancellationToken cancellationToken)
+    {
+        var code = request.Code?.Trim().ToUpperInvariant();
+        var linkCode = await dbContext.TelegramLinkCodes
+            .SingleOrDefaultAsync(item => item.Code == code, cancellationToken)
+            ?? throw new UnauthorizedAccessException("Код привязки недействителен.");
+        if (linkCode.ExpiresAtUtc < DateTime.UtcNow)
+        {
+            dbContext.TelegramLinkCodes.Remove(linkCode);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            throw new UnauthorizedAccessException("Срок действия кода привязки истёк.");
+        }
+
+        var account = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.Id == linkCode.UserId, cancellationToken)
+            ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
+        var chatOwner = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.TelegramChatId == request.TelegramChatId, cancellationToken);
+        if (chatOwner is not null && chatOwner.Id != account.Id)
+        {
+            throw new InvalidOperationException("Этот Telegram уже привязан к другому аккаунту.");
+        }
+
+        account.TelegramChatId = request.TelegramChatId;
+        dbContext.TelegramLinkCodes.Remove(linkCode);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return tokenService.CreateResponse(account);
+    }
+
+    public async Task<AuthResponse> RegisterTelegram(
+        TelegramRegisterRequest request,
+        CancellationToken cancellationToken)
+    {
+        var displayName = request.DisplayName?.Trim();
+        if (string.IsNullOrWhiteSpace(displayName) || displayName.Length is < 2 or > 80)
+        {
+            throw new ArgumentException("Укажите имя длиной от 2 до 80 символов.");
+        }
+
+        var account = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.TelegramChatId == request.TelegramChatId, cancellationToken);
+        if (account is not null)
+        {
+            account.DisplayName = displayName;
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return tokenService.CreateResponse(account);
+        }
+
+        account = new UserAccount
+        {
+            Email = $"telegram-{request.TelegramChatId}@telegram.local",
+            DisplayName = displayName,
+            TelegramChatId = request.TelegramChatId,
+            IsTelegramOnly = true
+        };
+        account.PasswordHash = passwordHasher.HashPassword(
+            account,
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        dbContext.UserAccounts.Add(account);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return tokenService.CreateResponse(account);
+    }
+
+    public async Task<AuthResponse> LoginTelegram(
+        TelegramLoginRequest request,
+        CancellationToken cancellationToken)
+    {
+        var account = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.TelegramChatId == request.TelegramChatId, cancellationToken)
+            ?? throw new UnauthorizedAccessException("Этот Telegram не привязан к аккаунту.");
+        return tokenService.CreateResponse(account);
+    }
+
+    public async Task UnlinkTelegram(Guid userId, CancellationToken cancellationToken)
+    {
+        var account = await dbContext.UserAccounts
+            .SingleOrDefaultAsync(user => user.Id == userId, cancellationToken)
+            ?? throw new UnauthorizedAccessException("Аккаунт не найден.");
+        account.TelegramChatId = null;
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private static string? NormalizeBotUsername(string? username)
+    {
+        var normalized = username?.Trim().TrimStart('@');
+        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 }
 
@@ -168,6 +299,11 @@ public sealed class JwtTokenService(
         return new AuthResponse(
             new JwtSecurityTokenHandler().WriteToken(token),
             expiresAtUtc,
-            new UserProfileResponse(user.Id, user.Email, user.DisplayName, user.AvatarUrl));
+            new UserProfileResponse(
+                user.Id,
+                user.Email,
+                user.DisplayName,
+                user.AvatarUrl,
+                user.TelegramChatId != null));
     }
 }

@@ -73,7 +73,17 @@ public sealed class UserAccount
     public string DisplayName { get; set; } = "";
     public string? AvatarUrl { get; set; }
     public string PasswordHash { get; set; } = "";
+    public long? TelegramChatId { get; set; }
+    public bool IsTelegramOnly { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class TelegramLinkCode
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Code { get; set; } = "";
+    public Guid UserId { get; set; }
+    public DateTime ExpiresAtUtc { get; set; }
 }
 
 public sealed class AppNotification

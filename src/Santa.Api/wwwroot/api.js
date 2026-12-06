@@ -76,6 +76,12 @@ export const api = {
     method: 'PUT',
     body: JSON.stringify(profile)
   }),
+  telegramLinkCode: () => request('/api/auth/telegram/link-code', {
+    method: 'POST'
+  }),
+  telegramUnlink: () => request('/api/auth/telegram', {
+    method: 'DELETE'
+  }),
   accountDeletionImpact: () => request('/api/auth/me/deletion-impact'),
   deleteAccount: requestBody => request('/api/auth/me', {
     method: 'DELETE',
